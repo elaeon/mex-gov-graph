@@ -1,0 +1,112 @@
+// Utilidades de formato y catálogos de etiquetas (español de México).
+
+const currencyFull = new Intl.NumberFormat("es-MX", {
+  style: "currency",
+  currency: "MXN",
+  maximumFractionDigits: 0,
+});
+const num2 = new Intl.NumberFormat("es-MX", { maximumFractionDigits: 2 });
+const intFmt = new Intl.NumberFormat("es-MX", { maximumFractionDigits: 0 });
+
+/** Monto abreviado: "$10.8 billones", "$432.35 mil millones", "$9.6 millones". */
+export function formatMoney(value) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  const sign = value < 0 ? "−" : "";
+  const v = Math.abs(value);
+  if (v >= 1e12) {
+    const n = v / 1e12;
+    const txt = num2.format(n);
+    return `${sign}$${txt} ${txt === "1" ? "billón" : "billones"}`;
+  }
+  if (v >= 1e9) return `${sign}$${num2.format(v / 1e9)} mil millones`;
+  if (v >= 1e6) {
+    const txt = num2.format(v / 1e6);
+    return `${sign}$${txt} ${txt === "1" ? "millón" : "millones"}`;
+  }
+  return sign + currencyFull.format(v);
+}
+
+/** Monto completo en pesos, sin decimales. */
+export function formatMoneyFull(value) {
+  if (value === null || value === undefined || Number.isNaN(value)) return "—";
+  return currencyFull.format(value);
+}
+
+export function formatInt(value) {
+  return intFmt.format(value);
+}
+
+/** Minúsculas sin acentos, para búsquedas. */
+export function normalize(text) {
+  return String(text ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase();
+}
+
+export function escapeHtml(text) {
+  return String(text ?? "").replace(
+    /[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
+  );
+}
+
+export const NODE_TYPE_LABELS = {
+  poder: "Poder",
+  ramo: "Ramo",
+  unidad_responsable: "Unidad responsable",
+  entidad_federativa: "Entidad federativa",
+  ley: "Ley",
+};
+
+export const NODE_TYPE_PLURAL = {
+  poder: "Poderes",
+  ramo: "Ramos",
+  unidad_responsable: "Unidades responsables",
+  entidad_federativa: "Entidades federativas",
+  ley: "Leyes",
+};
+
+export const PODER_LABELS = {
+  legislativo: "Legislativo",
+  ejecutivo: "Ejecutivo",
+  judicial: "Judicial",
+  autonomo: "Órganos autónomos",
+};
+
+export const TIPO_RAMO_LABELS = {
+  administrativo: "Administrativo",
+  autonomo: "Autónomo",
+  general: "General",
+  control_directo: "Control presupuestario directo",
+  empresa_publica_estado: "Empresa pública del Estado",
+};
+
+export const SIN_CLASIFICAR = "Sin clasificar";
+
+/** Relaciones: etiqueta general y cómo se lee desde cada extremo. */
+export const EDGE_TYPES = {
+  contiene: { label: "Contiene", out: "Contiene", in: "Pertenece a" },
+  adscribe: { label: "Adscripción", out: "Unidades adscritas", in: "Adscrita a" },
+  coordina: { label: "Coordinación sectorial", out: "Coordina a", in: "Coordinada por" },
+  administra: { label: "Administra ramo", out: "Administra", in: "Administrado por" },
+  financia: { label: "Financia", out: "Financia a", in: "Financiado por" },
+  transfiere_a: { label: "Transferencias a estados", out: "Transfiere a", in: "Recibe recursos de" },
+  fundamento: { label: "Fundamento legal", out: "Es fundamento de", in: "Fundamento legal" },
+};
+
+export const BUDGET_FIELDS = [
+  ["aprobado", "Aprobado"],
+  ["modificado", "Modificado"],
+  ["devengado", "Devengado"],
+  ["pagado", "Pagado"],
+  ["ejercido", "Ejercido"],
+  ["ampliacion", "Ampliación / reducción"],
+  ["adefas", "ADEFAS"],
+];
+
+export const METRIC_LABELS = {
+  aprobado: "Aprobado",
+  modificado: "Modificado",
+  ejercido: "Ejercido",
+};
