@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Grafo del Gobierno de México 2025</title>
+  <meta name="description" content="Mapa interactivo del Gobierno Federal de México: poderes, ramos, unidades responsables, transferencias a estados y fundamento legal, con montos de la Cuenta Pública 2025.">
+  <meta name="theme-color" content="#0f172a">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg stroke='%2394a3b8' stroke-width='2'%3E%3Cpath d='M16 8 7 23M16 8l9 15M7 23h18'/%3E%3C/g%3E%3Ccircle cx='16' cy='8' r='5' fill='%232563eb'/%3E%3Ccircle cx='7' cy='23' r='4' fill='%2316a34a'/%3E%3Ccircle cx='25' cy='23' r='4' fill='%23db2777'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="assets/css/styles.css">
+
+  <!-- Bibliotecas (ES modules, versiones fijas, sin compilación) -->
+  <script type="importmap">
+  {
+    "imports": {
+      "graphology": "https://cdn.jsdelivr.net/npm/graphology@0.26.0/+esm",
+      "sigma": "https://cdn.jsdelivr.net/npm/sigma@3.0.2/+esm",
+      "d3-force": "https://cdn.jsdelivr.net/npm/d3-force@3.0.0/+esm"
+    }
+  }
+  </script>
+  <script type="module" src="assets/js/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn only-mobile" id="btn-filters" aria-label="Mostrar filtros" aria-controls="sidebar" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
+    </button>
+    <div class="brand">
+      <h1>Gobierno de México <span class="year">2025</span></h1>
+      <p class="subtitle">Mapa de poderes, ramos y presupuesto (Cuenta Pública)</p>
+    </div>
+
+    <div class="search" role="search">
+      <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search-input" type="search" autocomplete="off" spellcheck="false"
+             placeholder="Buscar dependencia, ramo, estado o ley…  (/)"
+             role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list"
+             aria-label="Buscar en el grafo">
+      <ul id="search-results" class="search-results" role="listbox" hidden></ul>
+    </div>
+
+    <dl class="stats" id="stats" aria-label="Totales"></dl>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar" id="sidebar" aria-label="Filtros y leyenda">
+      <div class="sidebar-head only-mobile">
+        <strong>Filtros</strong>
+        <button class="icon-btn" id="btn-close-filters" aria-label="Cerrar filtros">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <section class="panel-section">
+        <h2>Vista</h2>
+        <p class="hint lead">Empieza con los poderes y sus ramos. <b>Haz clic</b> en un nodo para desplegar sus dependencias; otro clic las oculta.</p>
+        <p class="hint" id="mode-hint"></p>
+        <div class="btn-row">
+          <button type="button" class="btn" id="btn-view-reset">Vista inicial</button>
+          <button type="button" class="btn" id="btn-view-all" title="Muestra los 1,620 nodos">Mostrar todo</button>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Tamaño del nodo</h2>
+        <label class="select-label" for="metric-select">Presupuesto</label>
+        <select id="metric-select">
+          <option value="aprobado">Aprobado</option>
+          <option value="modificado">Modificado</option>
+          <option value="ejercido" selected>Ejercido</option>
+        </select>
+        <p class="hint">Escala logarítmica. Las leyes tienen tamaño fijo.</p>
+      </section>
+
+      <section class="panel-section">
+        <h2>Poder <span class="hint-inline">(color)</span></h2>
+        <div class="checks" id="filter-poder"></div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Tipo de nodo</h2>
+        <div class="checks" id="filter-tipo"></div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Relaciones</h2>
+        <div class="checks" id="filter-edges"></div>
+      </section>
+
+      <details class="panel-section">
+        <summary><h2>Tipo de unidad responsable</h2></summary>
+        <div class="checks" id="filter-tipo-ur"></div>
+      </details>
+
+      <section class="panel-section help">
+        <h2>Cómo usar</h2>
+        <ul>
+          <li><b>Pasa el cursor</b> sobre un nodo para ver un recuadro con su nombre y monto, y resaltar sus conexiones.</li>
+          <li><b>Haz clic</b> en un nodo para ver su detalle y desplegar sus dependencias. Un <span class="ring-sample" aria-hidden="true"></span> <b>anillo</b> alrededor de un nodo indica que tiene conexiones por mostrar.</li>
+          <li><b>Clic de nuevo</b> sobre el nodo seleccionado para ocultarlas.</li>
+          <li>Cambia entre <b>Radial</b> (por niveles) y <b>Vínculos</b> (por relaciones) con el selector sobre el grafo.</li>
+          <li><b>Arrastra</b> un nodo para moverlo; rueda o pellizco para acercar.</li>
+          <li>Pulsa <kbd>/</kbd> para buscar y <kbd>Esc</kbd> para cerrar.</li>
+        </ul>
+      </section>
+
+      <footer class="sources" id="sources"></footer>
+    </aside>
+
+    <section class="graph-wrap">
+      <div id="graph" class="graph" aria-label="Visualización del grafo" role="img"></div>
+      <div class="graph-top">
+        <div class="mode-switch" role="group" aria-label="Tipo de visualización">
+          <button type="button" data-mode="radial" aria-pressed="false" title="Anillos por nivel de la jerarquía y sectores por poder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2.5"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="9.5"/></svg>Radial
+          </button>
+          <button type="button" data-mode="vinculos" aria-pressed="false" title="Acomodo por relaciones: lo vinculado queda cerca">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 8.3 10.8 16M15.9 7.8 13.2 16M8.5 6.8l7-.6"/></svg>Vínculos
+          </button>
+        </div>
+        <div id="view-status" class="view-status" aria-live="polite"></div>
+      </div>
+
+      <div class="controls" role="toolbar" aria-label="Controles de vista">
+        <button class="icon-btn" id="btn-zoom-in" aria-label="Acercar" title="Acercar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-zoom-out" aria-label="Alejar" title="Alejar">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-reset" aria-label="Encuadrar todo" title="Encuadrar todo">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6M4 4v4h4"/></svg>
+        </button>
+        <button class="icon-btn" id="btn-fullscreen" aria-label="Pantalla completa" title="Pantalla completa">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+      </div>
+
+      <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+
+      <div id="loader" class="loader" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <p id="loader-text">Cargando datos…</p>
+      </div>
+    </section>
+
+    <aside class="details" id="details" aria-label="Detalle del nodo" aria-live="polite" hidden>
+      <button class="icon-btn details-close" id="btn-close-details" aria-label="Cerrar detalle">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div id="details-body"></div>
+    </aside>
+  </main>
+
+  <noscript><p class="noscript">Esta visualización requiere JavaScript.</p></noscript>
+</body>
+</html>
