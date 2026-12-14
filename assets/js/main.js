@@ -33,8 +33,12 @@ import {
 import { createRadialMode } from "./mode-radial.js";
 import { createVinculosMode } from "./mode-vinculos.js";
 import { createTableView } from "./table-view.js";
+import { setupShare, exportPng } from "./share.js";
 
+const VERSION = "1.0.2";
 const DATA_URL = "graph/mexico_government_graph_2025.json";
+// Modo para insertar en otra página (<iframe>): sin barras, solo el grafo
+const EMBED = /(?:^#|&)embed=1(?:&|$)/.test(location.hash);
 const TYPE_ORDER = ["poder", "ramo", "unidad_responsable", "entidad_federativa", "ley"];
 const PODER_ORDER = ["ejecutivo", "legislativo", "judicial", "autonomo"];
 
@@ -43,7 +47,7 @@ const PODER_ORDER = ["ejecutivo", "legislativo", "judicial", "autonomo"];
 const DEFAULT_MODE = "radial";
 const TABLE = "tabla"; // la tabla no es un modo del grafo: se abre encima y conserva el modo de abajo
 const MODE_HINTS = {
-  radial: "Cada <b>anillo</b> es un nivel de la jerarquía y cada <b>sector</b> de color, un poder. Los nodos tienen posición fija.",
+  radial: "Cada <b>anillo</b> es un nivel de la jerarquía y cada <b>sector</b> de color, un poder. Los nodos se reparten de forma uniforme en su anillo.",
   vinculos: "Los nodos se acomodan por sus <b>vínculos</b>: lo relacionado queda cerca, y los vecinos se recorren al desplegar.",
 };
 
@@ -60,18 +64,21 @@ let searchIndex = [];
 let mode = null; // modo de visualización activo
 const modes = {};
 let table = null; // vista de tabla
+let share = null; // menú "Compartir"
 
 const state = {
   hovered: null,
   selected: null,
   focus: null,
   focusSet: new Set(),
+  cascade: new Set(), // ancestros + descendientes visibles del foco (no se atenúan)
   metric: "ejercido",
   colorBy: "poder", // "poder" | "ejecucion"
   allowed: new Set(), // nodos permitidos por los filtros
   expanded: new Set(), // nodos desplegados
   revealers: new Map(), // nodo no base -> Set de nodos que lo desplegaron
   extra: new Set(), // nodos desplegados en cadena desde la selección (se resaltan con ella)
+  autoBy: new Map(), // nodo desplegado automáticamente -> quien lo desplegó (p. ej. Secretaría -> ramo)
   filters: {
     poder: new Set(Object.keys(PODER_COLORS)),
     tipo: new Set(TYPE_ORDER),
@@ -256,13 +263,17 @@ function expand(id, { chain = true } = {}) {
   let added = [...fresh];
   if (chain) {
     const kids = fresh.filter((c) => parentOf(c) === id);
-    if (kids.length === 1 && hiddenCount(kids[0]) > 0) added = added.concat(kids[0], expand(kids[0], { chain: true }));
+    if (kids.length === 1 && hiddenCount(kids[0]) > 0) {
+      state.autoBy.set(kids[0], id);
+      added = added.concat(kids[0], expand(kids[0], { chain: true }));
+    }
   }
   return added;
 }
 
 function collapse(id) {
   state.expanded.delete(id);
+  state.autoBy.delete(id);
   const orphans = [];
   for (const [node, set] of state.revealers) {
     if (set.delete(id) && set.size === 0) orphans.push(node);
@@ -318,6 +329,7 @@ function resetView() {
   for (const id of view.nodes()) if (!isBase(id)) removeFromView(id);
   state.expanded.clear();
   state.revealers.clear();
+  state.autoBy.clear();
   mode.reset();
   addBaseNodes();
   afterStructureChange({ alpha: 0.8 });
@@ -367,12 +379,35 @@ function isShown(id) {
   return view.hasNode(id) && state.allowed.has(id);
 }
 
+/**
+ * Cascada de un nodo: su cadena de ancestros y todos sus descendientes visibles. Solo se atenúan
+ * las ramas hermanas (y las de sus ancestros); en un poder, solo los otros poderes y lo suyo.
+ */
+function cascadeOf(node) {
+  const set = new Set([node]);
+  for (let p = parentOf(node); p; p = parentOf(p)) if (isShown(p)) set.add(p);
+  const stack = [node];
+  const seen = new Set(stack);
+  while (stack.length) {
+    const id = stack.pop();
+    graph.forEachOutEdge(id, (edge, attrs, s, child) => {
+      if (!attrs.jerarquico || seen.has(child)) return;
+      seen.add(child);
+      if (isShown(child)) set.add(child);
+      stack.push(child);
+    });
+  }
+  return set;
+}
+
 function computeFocus() {
   const focus = state.hovered || state.selected;
   state.focus = focus && isShown(focus) ? focus : null;
   state.focusSet = new Set();
+  state.cascade = new Set();
   if (!state.focus) return;
-  state.focusSet.add(state.focus);
+  state.cascade = cascadeOf(state.focus);
+  for (const id of state.cascade) state.focusSet.add(id);
   const addNeighbors = (id) =>
     view.forEachEdge(id, (edge, attrs, s, t) => {
       if (!state.filters.edges.has(attrs.tipo)) return;
@@ -429,6 +464,9 @@ function edgeReducer(edge, data) {
       res.color = EDGE_COLORS[data.tipo];
       res.size = Math.max(data.size, 1.4) * 1.4;
       res.type = "arrow";
+      res.zIndex = 1;
+    } else if (data.jerarquico && state.cascade.has(s) && state.cascade.has(t)) {
+      // Resto de la cascada (abuelos, nietos…): color normal, sin atenuar
       res.zIndex = 1;
     } else {
       res.color = theme.fadedEdge;
@@ -767,7 +805,7 @@ function setMode(name) {
   syncViewButtons();
   $("#mode-hint").innerHTML = MODE_HINTS[name];
   try {
-    localStorage.setItem("vista", name);
+    if (!EMBED) localStorage.setItem("vista", name);
   } catch {}
   if (!prev || !renderer) return;
   afterStructureChange({ alpha: 1 });
@@ -867,11 +905,56 @@ function readHash() {
   return out;
 }
 
-function writeHash() {
+function hashFor({ embed = EMBED } = {}) {
   const parts = [`vista=${currentView()}`];
   if (state.selected) parts.push(`nodo=${encodeURIComponent(state.selected)}`);
   if (state.colorBy !== "poder") parts.push(`color=${state.colorBy}`);
-  history.replaceState(null, "", `#${parts.join("&")}`);
+  if (embed) parts.push("embed=1");
+  return `#${parts.join("&")}`;
+}
+
+/** Enlace al estado actual (vista, nodo y color); `embed` para el <iframe>. */
+function shareLink(embed = false) {
+  return location.origin + location.pathname + hashFor({ embed });
+}
+
+function writeHash() {
+  history.replaceState(null, "", hashFor());
+  if (EMBED) $("#embed-link").href = shareLink(false);
+}
+
+/* ------------------------------------------------------------------ *
+ * Imagen PNG de la vista actual
+ * ------------------------------------------------------------------ */
+function downloadPng({ source } = {}) {
+  const viewName = { radial: "Vista radial", vinculos: "Vista de vínculos" }[mode.name] || "Vista";
+  const colorName = state.colorBy === "ejecucion" ? "Color: ejecución del presupuesto (ejercido vs. aprobado)" : "Color: poder";
+  const sel = state.selected ? ` · Seleccionado: ${displayName(raw.get(state.selected))}` : "";
+  const legend =
+    state.colorBy === "ejecucion"
+      ? [...EXEC_BINS, EXEC_SPECIAL.sinAprobado].map((b) => ({ color: execColor(b.key), label: execLabel(b.key) }))
+      : [
+          ...PODER_ORDER.map((p) => ({ color: PODER_COLORS[p], label: PODER_LABELS[p] })),
+          { color: TYPE_COLORS.entidad_federativa, label: NODE_TYPE_PLURAL.entidad_federativa },
+          { color: TYPE_COLORS.ley, label: NODE_TYPE_PLURAL.ley },
+        ];
+  const css = getComputedStyle(document.documentElement);
+  const slug = state.selected ? "-" + state.selected.replace(/[^a-z0-9]+/gi, "-").toLowerCase() : "";
+  return exportPng(renderer, {
+    title: "Gobierno de México 2025 · Poderes, ramos y presupuesto",
+    subtitle: `${viewName} · ${colorName}${sel} · ${formatInt(view.order)} de ${formatInt(graph.order)} nodos`,
+    legend,
+    source: source || `Fuente: Cuenta Pública 2025 · ${location.host}${location.pathname}`,
+    filename: `gobierno-mx-2025-${mode.name}${slug}.png`,
+    area: { width: freeArea().w, height: freeArea().h },
+    colors: {
+      background: theme.halo,
+      band: css.getPropertyValue("--surface").trim(),
+      border: theme.border,
+      ink: theme.label,
+      muted: theme.muted,
+    },
+  });
 }
 
 /* ------------------------------------------------------------------ *
@@ -886,6 +969,7 @@ function selectNode(node, { camera = "cluster", updateHash = true, expandIt = tr
   const prev = state.selected;
   state.selected = node;
   state.extra = new Set();
+  if (node && node !== prev) collapseOutside(node);
   if (node) {
     ensureVisible(node);
     if (expandIt && !state.expanded.has(node)) {
@@ -907,6 +991,51 @@ function selectNode(node, { camera = "cluster", updateHash = true, expandIt = tr
   }
   renderDetails(node);
   if (camera === "cluster") mode.whenSettled(() => frameFocus(node, [...state.extra]));
+}
+
+/**
+ * Ruta que lleva a un nodo: sus ancestros en la jerarquía y, de forma recursiva, los nodos
+ * desplegados que lo mostraron (p. ej. Salud → su ley → …).
+ */
+function pathTo(node) {
+  const keep = new Set();
+  const stack = [node];
+  while (stack.length) {
+    const id = stack.pop();
+    if (keep.has(id) || !graph.hasNode(id)) continue;
+    keep.add(id);
+    for (let p = parentOf(id); p; p = parentOf(p)) stack.push(p);
+    for (const r of state.revealers.get(id) || []) stack.push(r);
+  }
+  return keep;
+}
+
+/** Solo una selección desplegada a la vez: pliega lo que no lleva al nodo nuevo. */
+function collapseOutside(node) {
+  const keep = pathTo(node);
+  // Lo desplegado en cadena (la "Secretaría" de un ramo) es parte del nodo que lo desplegó
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [child, by] of state.autoBy) {
+      if (keep.has(by) && !keep.has(child)) {
+        keep.add(child);
+        changed = true;
+      }
+    }
+  }
+  // Lo desplegado debajo del nodo nuevo también se queda: al subir a un ancestro (p. ej. un poder)
+  // se sigue viendo su cascada completa
+  const inside = (id) => {
+    for (let p = id; p; p = parentOf(p)) if (p === node) return true;
+    return false;
+  };
+  for (const id of [...state.expanded]) {
+    if (!keep.has(id) && !inside(id) && state.expanded.has(id)) collapse(id);
+  }
+  // Lo que quedó visible sin nadie que lo muestre (p. ej. la selección anterior) se retira
+  for (const [id, set] of [...state.revealers]) {
+    if (set.size === 0 && !keep.has(id) && !inside(id) && !state.expanded.has(id) && view.hasNode(id)) removeFromView(id);
+  }
 }
 
 function toggleExpand(node) {
@@ -1205,6 +1334,7 @@ function buildFilters(data) {
       if (state.selected && !state.allowed.has(state.selected)) selectNode(null);
       updateCounts();
       computeFocus();
+      mode.onFilter?.();
       renderer.refresh();
       if (state.selected) renderDetails(state.selected);
       table.refresh();
@@ -1256,7 +1386,7 @@ function renderStats() {
     .map(([k, v, title]) => `<div title="${title}"><dt>${k}</dt><dd>${v}</dd></div>`)
     .join("");
 
-  $("#sources").innerHTML = `Ciclo ${escapeHtml(meta.ciclo)} · ${escapeHtml(meta.unidades)}.<br>
+  $("#sources").innerHTML = `Versión ${VERSION} · Ciclo ${escapeHtml(meta.ciclo)} · ${escapeHtml(meta.unidades)}.<br>
     Fuentes: Cuenta Pública 2025, PEF 2025, analítico de plazas APF y leyes federales.
     Datos generados el ${escapeHtml(meta.generado)}.<br>
     <a href="${DATA_URL}" download>Descargar JSON</a> ·
@@ -1418,6 +1548,10 @@ function setupControls() {
 
   document.addEventListener("keydown", (ev) => {
     const typing = ev.target.matches("input, select, textarea");
+    if (ev.key === "Escape" && share?.isOpen()) {
+      share.close();
+      return;
+    }
     if (ev.key === "/" && !typing) {
       ev.preventDefault();
       $("#search-input").focus();
@@ -1450,6 +1584,7 @@ function setupControls() {
 function initialMode() {
   const fromHash = readHash().vista;
   if (modes[fromHash]) return fromHash;
+  if (EMBED) return DEFAULT_MODE;
   try {
     const saved = localStorage.getItem("vista");
     if (modes[saved]) return saved;
@@ -1503,10 +1638,15 @@ async function main() {
     setupDetailsEvents();
     setupSearch();
     setupControls();
+    share = setupShare({ link: shareLink, isTable: () => currentView() === TABLE, png: () => downloadPng() });
+    if (EMBED) {
+      document.body.dataset.embed = "";
+      $("#embed-link").href = shareLink(false);
+    }
     frameAll({ zoomIn: true, duration: 0 });
     loader.classList.add("done");
     // Depuración desde la consola
-    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand };
+    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand, downloadPng, shareLink };
 
     const initial = readHash();
     if (initial.nodo) selectNode(initial.nodo, { updateHash: false });

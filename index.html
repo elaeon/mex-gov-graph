@@ -6,6 +6,24 @@
   <title>Grafo del Gobierno de México 2025</title>
   <meta name="description" content="Mapa interactivo del Gobierno Federal de México: poderes, ramos, unidades responsables, transferencias a estados y fundamento legal, con montos de la Cuenta Pública 2025.">
   <meta name="theme-color" content="#0f172a">
+  <link rel="canonical" href="https://elaeon.github.io/mex-gov-graph/">
+
+  <!-- Vista previa al compartir el enlace en redes sociales y mensajería -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Grafo del Gobierno de México 2025">
+  <meta property="og:locale" content="es_MX">
+  <meta property="og:url" content="https://elaeon.github.io/mex-gov-graph/">
+  <meta property="og:title" content="Grafo del Gobierno de México 2025">
+  <meta property="og:description" content="Mapa interactivo de poderes, ramos, dependencias, transferencias a estados y fundamento legal, con el presupuesto aprobado y ejercido de la Cuenta Pública 2025.">
+  <meta property="og:image" content="https://elaeon.github.io/mex-gov-graph/assets/img/og-preview.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Red de vínculos del Gobierno de México con sus 1,620 nodos desplegados, coloreados según la ejecución del presupuesto 2025 (ejercido frente a aprobado)">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Grafo del Gobierno de México 2025">
+  <meta name="twitter:description" content="Mapa interactivo de poderes, ramos y presupuesto (Cuenta Pública 2025).">
+  <meta name="twitter:image" content="https://elaeon.github.io/mex-gov-graph/assets/img/og-preview.png">
+  <meta name="twitter:image:alt" content="Red de vínculos del Gobierno de México con sus 1,620 nodos desplegados, coloreados según la ejecución del presupuesto 2025 (ejercido frente a aprobado)">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cg stroke='%2394a3b8' stroke-width='2'%3E%3Cpath d='M16 8 7 23M16 8l9 15M7 23h18'/%3E%3C/g%3E%3Ccircle cx='16' cy='8' r='5' fill='%232563eb'/%3E%3Ccircle cx='7' cy='23' r='4' fill='%2316a34a'/%3E%3Ccircle cx='25' cy='23' r='4' fill='%23db2777'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/css/styles.css">
 
@@ -22,6 +40,7 @@
   <script type="module" src="assets/js/main.js"></script>
 </head>
 <body>
+  <script>if (/(?:^#|&)embed=1(?:&|$)/.test(location.hash)) document.body.dataset.embed = "";</script>
   <header class="topbar">
     <button class="icon-btn only-mobile" id="btn-filters" aria-label="Mostrar filtros" aria-controls="sidebar" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18M6 12h12M10 19h4"/></svg>
@@ -38,6 +57,31 @@
              role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list"
              aria-label="Buscar en el grafo">
       <ul id="search-results" class="search-results" role="listbox" hidden></ul>
+    </div>
+
+    <div class="share">
+      <button type="button" class="share-btn" id="btn-share" aria-haspopup="true" aria-expanded="false" aria-controls="share-menu" title="Compartir">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6"/></svg>
+        <span class="share-label">Compartir</span>
+      </button>
+      <div class="share-menu" id="share-menu" role="group" aria-label="Compartir" hidden>
+        <button type="button" class="share-item" data-share="link">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>
+          <span><b>Copiar enlace</b><small>Con la vista, el nodo y el color actuales</small></span>
+        </button>
+        <button type="button" class="share-item" data-share="png">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><circle cx="9" cy="10" r="1.8"/><path d="m4 18 5-5 4 4 3-3 4 4"/></svg>
+          <span><b>Descargar imagen (PNG)</b><small id="share-png-note">La vista actual del mapa, con créditos</small></span>
+        </button>
+        <button type="button" class="share-item" data-share="embed" aria-expanded="false" aria-controls="share-embed">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14"/></svg>
+          <span><b>Insertar en otra página</b><small>Código &lt;iframe&gt; para un sitio web</small></span>
+        </button>
+        <div class="share-embed" id="share-embed" hidden>
+          <textarea id="share-embed-code" readonly rows="4" aria-label="Código para insertar en otra página" spellcheck="false"></textarea>
+          <button type="button" class="btn" data-share="copy-embed">Copiar código</button>
+        </div>
+      </div>
     </div>
 
     <dl class="stats" id="stats" aria-label="Totales"></dl>
@@ -159,6 +203,8 @@
 
       <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
+      <a id="embed-link" class="embed-link" href="./" target="_blank" rel="noopener">Ver en el sitio completo ↗</a>
+
       <div id="loader" class="loader" role="status" aria-live="polite">
         <div class="spinner" aria-hidden="true"></div>
         <p id="loader-text">Cargando datos…</p>
@@ -172,6 +218,8 @@
       <div id="details-body"></div>
     </aside>
   </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <noscript><p class="noscript">Esta visualización requiere JavaScript.</p></noscript>
 </body>
