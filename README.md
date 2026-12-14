@@ -6,7 +6,7 @@ Visualización interactiva del Gobierno Federal de México: poderes, ramos, unid
 
 ## Cómo se navega
 
-La vista empieza **solo con los niveles más altos**: los 4 poderes y sus 50 ramos. Al **hacer clic** en un nodo se despliega el siguiente nivel: sus unidades responsables, las transferencias a estados y su fundamento legal. Un **segundo clic** sobre el nodo seleccionado los vuelve a ocultar. Cuando un ramo tiene una sola unidad principal (su "Secretaría"), esa unidad también se despliega automáticamente.
+La vista empieza **solo con los niveles más altos**: los 4 poderes y sus 50 ramos. Al **hacer clic** en un nodo se despliega el siguiente nivel: sus unidades responsables, las transferencias a estados y su fundamento legal. Un **segundo clic** sobre el nodo seleccionado los vuelve a ocultar. Solo hay una selección desplegada a la vez: al seleccionar otro nodo se pliega lo anterior, salvo la ruta que lleva al nuevo (sus ancestros y los nodos que lo mostraron) y lo desplegado debajo de él. Al seleccionar un nodo se atenúan solo sus ramas hermanas: su cadena de ancestros y todos sus descendientes visibles conservan el color. Cuando un ramo tiene una sola unidad principal (su "Secretaría"), esa unidad también se despliega automáticamente.
 
 Para que el mapa se lea sin saturarse de texto, **el nombre de un nodo solo se escribe en el mapa al seleccionarlo** con un clic (y siempre en los 4 poderes, como referencia). Al pasar el cursor aparece un recuadro con su nombre, tipo, monto y cuántas conexiones tiene por desplegar. Un **anillo** alrededor de un nodo indica que tiene conexiones ocultas.
 
@@ -14,7 +14,7 @@ Para que el mapa se lea sin saturarse de texto, **el nombre de un nodo solo se e
 
 Un selector arriba del grafo cambia entre:
 
-- **Radial** (predeterminada): cada **anillo** es un nivel de la jerarquía (ramos → unidades nivel 1 → 2 → 3) y cada **sector** de color, un poder. Las posiciones se calculan una vez para el árbol completo, así que un nodo siempre aparece en el mismo lugar y desplegar otro no mueve a los demás. Estados y leyes van en un anillo exterior, en el ángulo promedio de los nodos con los que se relacionan, para reducir cruces.
+- **Radial** (predeterminada): cada **anillo** es un nivel de la jerarquía (ramos → unidades nivel 1 → 2 → 3) y cada **sector** de color, un poder. Los radios de los anillos son fijos y los ángulos se reparten según lo que está visible: los ramos plegados quedan equidistantes y, al desplegar uno, su abanico recibe justo el espacio que necesita mientras los vecinos se recorren con una transición. Los poderes ocultos con un filtro no ocupan espacio. Estados y leyes van en un anillo exterior, en el ángulo promedio de los nodos con los que se relacionan, para reducir cruces.
 - **Vínculos**: acomodo por fuerzas. Lo relacionado queda cerca y los vecinos se recorren para hacer lugar al desplegar.
 - **Tabla**: los montos como filas para **ordenar, comparar y descargar** (CSV). Tiene pestañas por nivel (unidades responsables, ramos, entidades federativas y poderes), un filtro de texto, un filtro por ejecución y una fila de totales. Los montos van en millones de pesos y respetan los filtros de poder y tipo de UR de la barra lateral. Al hacer clic en una fila se abre ese nodo en el mapa.
 
@@ -31,6 +31,24 @@ En **Color del nodo** se puede colorear por **poder** (predeterminado) o por **e
 
 Ambos brazos de la escala se validaron para daltonismo, en tema claro y oscuro. La leyenda indica cuántos nodos caen en cada rango. Un sobreejercicio puede venir de ampliaciones autorizadas o de reestructuras. El criterio se guarda en el enlace (`&color=ejecucion`).
 
+### Compartir
+
+El botón **Compartir** de la barra superior ofrece:
+
+- **Copiar enlace**: copia la dirección con la vista, el nodo seleccionado y el color actuales.
+- **Descargar imagen (PNG)**: la vista actual del mapa (sin lo que tapa el panel de detalle), con una franja de créditos que incluye título, vista, nodo seleccionado, leyenda de colores y fuente. No está disponible en la tabla, que tiene su propio CSV.
+- **Insertar en otra página**: un código `<iframe>` listo para pegar en un sitio web.
+
+**Modo insertar.** Con `&embed=1` en el enlace, la página muestra solo el grafo, sin barra superior ni lateral, con el selector de vistas, los controles, el panel de detalle y un enlace "Ver en el sitio completo". Por ejemplo:
+
+```html
+<iframe src="https://elaeon.github.io/mex-gov-graph/#vista=radial&nodo=ramo%3A12&embed=1"
+        width="100%" height="600" style="border:0" loading="lazy"
+        allow="fullscreen; clipboard-write" title="Grafo del Gobierno de México 2025"></iframe>
+```
+
+**Vista previa en redes.** `index.html` tiene metadatos Open Graph y de Twitter/X con la imagen `assets/img/og-preview.png` (1200×630). Las redes no leen la parte del enlace después de `#`, así que todos los enlaces muestran la misma vista previa.
+
 ## Qué se puede hacer
 
 - **Explorar por niveles** con clic. Los botones **Vista inicial** y **Mostrar todo** están en la barra lateral.
@@ -46,7 +64,7 @@ Ambos brazos de la escala se validaron para daltonismo, en tema claro y oscuro. 
 - **Ordenar y descargar** los montos en la vista de **Tabla**.
 - **Cambiar la métrica** que define el tamaño de los nodos: aprobado, modificado o ejercido.
 - **Arrastrar** nodos, hacer zoom y usar pantalla completa.
-- **Compartir** un nodo con un enlace directo, por ejemplo `#vista=radial&nodo=ramo:12&color=ejecucion`.
+- **Compartir** un nodo con un enlace directo, por ejemplo `#vista=radial&nodo=ramo:12&color=ejecucion`, descargar la vista como imagen o insertarla en otra página.
 
 ## Tecnología
 

@@ -1,9 +1,10 @@
 /**
  * Modo "Radial": anillos por nivel de la jerarquía y sectores por poder.
- * Las posiciones se calculan una vez para el árbol completo (ver radial-layout.js):
- * un nodo siempre aparece en el mismo lugar y desplegar otro no mueve a los demás.
+ * Los radios de los anillos son fijos; los ángulos se reparten según lo visible
+ * (ver radial-layout.js): los nodos plegados quedan equidistantes y, al desplegar,
+ * los vecinos se recorren con una transición para hacer lugar al abanico.
  */
-import { radialLayout } from "./radial-layout.js";
+import { createRadialLayout } from "./radial-layout.js";
 import { PODER_COLORS, theme, mix } from "./colors.js";
 
 const RING_NAMES = ["Ramos", "Unidades · nivel 1", "Unidades · nivel 2", "Unidades · nivel 3", "Unidades · nivel 4"];
@@ -11,7 +12,10 @@ const TWEEN_MS = 480;
 const READABLE_RATIO = 1.4; // más allá, los nodos de un mismo anillo quedan muy juntos
 
 export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, metrics }) {
-  let layout = null;
+  let engine = null; // layout del árbol completo (radios, profundidades)
+  let full = null; // arreglo con todo visible (respaldo para nodos ocultos)
+  let current = null; // arreglo de lo visible
+  const extraPos = new Map(); // nodos que no están en el árbol ni son satélites
   const moved = new Map(); // id -> {x, y} para nodos que el usuario arrastró
   const tweens = new Map(); // id -> {x0, y0, x1, y1}
   let tweenRaf = 0;
@@ -38,7 +42,7 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
     });
     // Por tipo, para que estados y leyes no se intercalen cuando comparten ángulo
     satellites.sort((a, b) => collator.compare(raw.get(a).tipo, raw.get(b).tipo));
-    layout = radialLayout({
+    engine = createRadialLayout({
       roots,
       childrenOf,
       satellites,
@@ -46,14 +50,29 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
       // Tamaño máximo entre métricas: el layout no cambia al cambiar la métrica
       sizeOf: (id) => Math.max(...metrics.map((m) => sizeFor(raw.get(id), m))),
     });
+    full = engine.arrange(() => true);
     // Nodos que no quedaron en el árbol ni son satélites (no debería haber): al anillo exterior
     graph.forEachNode((id) => {
-      if (!layout.pos.has(id)) layout.pos.set(id, { angle: Math.PI / 2, r: layout.satelliteRing, x: 0, y: layout.satelliteRing, depth: 99 });
+      if (!full.pos.has(id)) extraPos.set(id, { angle: Math.PI / 2, r: engine.satelliteRing, x: 0, y: engine.satelliteRing, depth: 99 });
     });
+    current = full;
+  }
+
+  const isShown = (id) => view.hasNode(id) && state.allowed.has(id);
+
+  /** Reparte los ángulos según lo visible. */
+  function relayout() {
+    if (!engine) build();
+    current = engine.arrange(isShown);
   }
 
   function posOf(id) {
-    return moved.get(id) || layout.pos.get(id);
+    return moved.get(id) || current.pos.get(id) || full.pos.get(id) || extraPos.get(id);
+  }
+
+  function moveAll() {
+    view.forEachNode((id) => tweenTo(id));
+    runTweens();
   }
 
   function tweenTo(id) {
@@ -89,13 +108,14 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
     radialLabels: true,
     minRatio: 0.85,
     get layout() {
-      return layout;
+      if (!engine) return null;
+      return { depth: engine.depth, rings: engine.rings, satelliteRing: engine.satelliteRing, seam: engine.seam, sectors: current.sectors };
     },
 
     /** Lleva los nodos visibles a su lugar en los anillos (con transición si vienen de otra vista). */
     activate() {
-      if (!layout) build();
       moved.clear();
+      relayout();
       view.forEachNode((id) => tweenTo(id));
     },
 
@@ -104,7 +124,7 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
       tweens.clear();
     },
 
-    /** Un nodo nuevo sale de quien lo despliega y viaja a su posición fija. */
+    /** Un nodo nuevo sale de quien lo despliega; su destino se calcula en update(). */
     place(id, near = null) {
       const to = posOf(id);
       if (near && view.hasNode(near)) {
@@ -122,11 +142,18 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
     /** "Vista inicial": los nodos arrastrados vuelven a su lugar. */
     reset() {
       moved.clear();
-      view.forEachNode((id) => tweenTo(id));
     },
 
+    /** Tras agregar o quitar nodos: nuevo reparto y transición de todos a su lugar. */
     update() {
-      runTweens();
+      relayout();
+      moveAll();
+    },
+
+    /** Los filtros cambian lo visible: los sectores y anillos se reparten de nuevo. */
+    onFilter() {
+      relayout();
+      moveAll();
     },
 
     posOf,
@@ -152,7 +179,7 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
       const tree = [...new Set([...kids, ...deeper])];
       const others = neighbors.filter((m) => !tree.includes(m));
       if (tree.length) {
-        const depthOf = (m) => layout.depth.get(m) ?? 0;
+        const depthOf = (m) => engine.depth.get(m) ?? 0;
         const deepest = Math.max(...tree.map(depthOf));
         const frontier = tree.filter((m) => depthOf(m) === deepest);
         const middle = tree.filter((m) => depthOf(m) !== deepest);
@@ -173,6 +200,7 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
 
     /** Fondo: sectores por poder y anillos punteados con su nombre en el hueco superior. */
     drawBackdrop(ctx, renderer, fontFamily) {
+      const layout = this.layout;
       if (!layout) return;
       const c = renderer.graphToViewport({ x: 0, y: 0 });
       const e = renderer.graphToViewport({ x: 1000, y: 0 });

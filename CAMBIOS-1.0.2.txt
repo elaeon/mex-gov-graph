@@ -1,0 +1,101 @@
+GRAFO DEL GOBIERNO DE MÉXICO 2025
+Versión 1.0.2 - Resumen de cambios
+==================================================================
+
+NUEVO
+
+1. Botón "Compartir"
+   - Está en la barra superior, junto al buscador (en móvil solo el ícono).
+   - Abre un menú con tres acciones:
+       * Copiar enlace.
+       * Descargar imagen (PNG).
+       * Insertar en otra página.
+   - El menú se cierra con Esc o con un clic fuera. Cada acción confirma
+     con un aviso breve, por ejemplo "Enlace copiado".
+
+2. Copiar enlace
+   - Copia la dirección con la vista, el nodo seleccionado y el color
+     actuales, por ejemplo: #vista=radial&nodo=ramo%3A12&color=ejecucion
+   - Funciona aunque el navegador no permita el portapapeles moderno.
+
+3. Descargar imagen (PNG)
+   - Exporta la vista actual del mapa, sin la zona que tapa el panel de
+     detalle.
+   - Agrega una franja de créditos con el título, la vista, el criterio
+     de color, el nodo seleccionado, el número de nodos, la leyenda de
+     colores y la fuente con la dirección del sitio.
+   - Respeta el tema claro u oscuro.
+   - No usa bibliotecas nuevas.
+   - No está disponible en la vista Tabla, que ya tiene su propio CSV.
+
+4. Modo para insertar en otra página
+   - "Insertar en otra página" genera un código <iframe> listo para
+     copiar y pegar.
+   - Con &embed=1 en el enlace, la página muestra solo el grafo, sin
+     barra superior ni lateral.
+   - Conserva el selector de vistas, los controles y el panel de
+     detalle, y agrega un enlace "Ver en el sitio completo".
+   - En este modo no se guarda la vista elegida en el navegador.
+
+5. Vista previa en redes sociales
+   - index.html tiene metadatos Open Graph y de Twitter/X: título,
+     descripción, imagen, idioma y dirección canónica.
+   - La imagen nueva assets/img/og-preview.png (1200x630) muestra la
+     vista de Vínculos con todos los nodos desplegados y el color por
+     ejecución del presupuesto. Se generó con la propia exportación
+     PNG.
+   - Límite: las redes no leen la parte del enlace después de "#", así
+     que todos los enlaces muestran la misma vista previa.
+
+6. Número de versión
+   - El pie de fuentes de la barra lateral muestra "Versión 1.0.2".
+
+CORRECCIONES
+
+7. Reparto uniforme en la vista Radial
+   - Problema: los ramos con pocas dependencias quedaban encimados y
+     otros, muy separados.
+   - Causa: cada ramo recibía un arco proporcional a todas sus
+     dependencias, aunque estuvieran ocultas.
+   - Ahora los ángulos se reparten según lo que está visible:
+       * Los ramos plegados quedan equidistantes. En la vista inicial,
+         la separación entre ramos vecinos pasó de 36-626 unidades a
+         247 en todos los casos, salvo el hueco entre poderes.
+       * Al desplegar un ramo, su abanico recibe justo el espacio que
+         necesita y los vecinos se recorren con una transición.
+       * Los estados y leyes visibles se acomodan en el anillo exterior
+         según sus vecinos visibles.
+       * Un poder oculto con los filtros ya no deja su sector vacío.
+   - Separación mínima entre ramos: sigma achica los nodos con la raíz
+     cuadrada del zoom, pero las distancias de forma lineal, así que al
+     alejar la cámara los ramos compactados se encimaban. Ahora su
+     separación mínima toma en cuenta ese efecto. Ya no hay ramos
+     encimados en la vista inicial, con varios ramos grandes desplegados
+     ni con "Mostrar todo".
+   - Los radios de los anillos no cambian al desplegar.
+
+8. Solo una selección desplegada a la vez
+   - Antes, todo lo que se seleccionaba quedaba desplegado. Mientras
+     había un nodo seleccionado el resto se veía atenuado, y al
+     deseleccionar reaparecían todas las selecciones anteriores.
+   - Ahora, al seleccionar otro nodo se pliega lo que desplegó la
+     selección anterior.
+   - Se conserva la ruta que lleva al nodo nuevo: sus ancestros en la
+     jerarquía y los nodos que lo mostraron. También se conserva lo que
+     se despliega en cadena, como la "Secretaría" de un ramo. Así, ir de
+     Salud a una de sus dependencias o a su ley mantiene el contexto.
+   - Al deseleccionar (clic fuera, botón X o Esc) queda visible solo lo
+     de la última selección, sin atenuar.
+   - Si el nodo nuevo es un ancestro de lo desplegado (por ejemplo, de
+     Salud a Poder Ejecutivo), lo que está debajo de él se conserva.
+
+9. Atenuación solo de las ramas hermanas
+   - Antes, al seleccionar o pasar el cursor por un nodo, solo quedaban
+     sin atenuar él y sus vecinos directos. El abuelo y los nietos se
+     veían apagados.
+   - Ahora queda sin atenuar toda la cascada del nodo: su cadena de
+     ancestros hasta el poder y todos sus descendientes visibles.
+   - Solo se atenúan las ramas hermanas: los nodos hermanos y lo que
+     cuelga de ellos, y las ramas hermanas de sus ancestros.
+   - En un poder u órgano autónomo, todo lo desplegado dentro de él
+     queda sin atenuar y solo se atenúan los otros poderes y sus ramas.
