@@ -1,0 +1,72 @@
+GRAFO DEL GOBIERNO DE MÉXICO 2025
+Versión 1.0.1 - Resumen de cambios
+==================================================================
+
+NUEVO
+
+1. Color por ejecución del presupuesto
+   - Nueva sección "Color del nodo" en la barra lateral. Permite colorear
+     los nodos por Poder (predeterminado) o por Ejecución del presupuesto.
+   - La ejecución es el monto ejercido como porcentaje del aprobado. Se
+     muestra con una escala divergente de 7 rangos:
+       * Naranja: subejercicio (menos de 50%, 50-80%, 80-95%).
+       * Gris: en línea con lo aprobado (95-105%).
+       * Azul: sobreejercicio (105-120%, 120-200%, 200% o más).
+     Hay dos categorías aparte:
+       * Negro: sin monto aprobado pero con gasto (174 unidades);
+         en tema oscuro se dibuja en blanco para que sea visible.
+       * Gris claro: sin presupuesto (leyes y similares).
+   - La escala se validó para daltonismo en tema claro y oscuro. Cada
+     tema tiene sus propios tonos.
+   - La leyenda muestra cuántos nodos hay en cada rango y aclara que un
+     sobreejercicio puede venir de ampliaciones autorizadas o de
+     reestructuras.
+   - El recuadro al pasar el cursor y el panel de detalle indican el
+     porcentaje ejercido, por ejemplo: "Ejercido: 89.6% del aprobado
+     (subejercicio)". La barra del panel toma el color del rango.
+   - En este modo, el anillo de "conexiones por mostrar" se dibuja en
+     gris para no confundirse con los azules de la escala.
+   - El criterio de color se guarda en el enlace: &color=ejecucion
+
+2. Vista de tabla
+   - Tercer botón "Tabla" en el selector de vistas, junto a Radial y
+     Vínculos. Enlace: #vista=tabla
+   - Pestañas por nivel: unidades responsables, ramos, entidades
+     federativas y poderes.
+   - Columnas: aprobado, modificado, ejercido, diferencia y % ejercido.
+     Según el nivel se agregan plazas, clave, ramo, tipo de UR, poder o
+     tipo de ramo.
+   - Se ordena por cualquier columna con un clic. Incluye un filtro de
+     texto, un filtro por ejecución (subejercicio, en línea,
+     sobreejercicio o sin aprobado) y una fila de totales.
+   - Los montos van en millones de pesos (nominales). Al pasar el cursor
+     se ve la cifra completa.
+   - Aplica los filtros de poder y de tipo de UR de la barra lateral.
+   - El botón "Descargar CSV" baja las filas visibles, filtradas y
+     ordenadas, con montos en pesos. El archivo está en UTF-8 con BOM
+     para abrirse bien en Excel.
+   - Al hacer clic en una fila, el nodo se abre en el mapa.
+
+CAMBIOS
+
+3. Etiquetas
+   - Al pasar el cursor solo aparece el recuadro con los datos del nodo.
+     El nombre ya no se escribe además sobre el mapa.
+   - El nombre se escribe en el mapa solo al seleccionar el nodo con un
+     clic, y se mantiene aunque se pase el cursor por otros nodos.
+   - Los 4 poderes conservan su nombre siempre visible como referencia.
+
+CORRECCIONES
+
+4. Publicación en GitHub Pages
+   - El despliegue fallaba con el error: No artifacts named
+     "github-pages" were found.
+   - Se actualizaron las acciones del workflow a versiones vigentes:
+     checkout@v6, configure-pages@v6, upload-pages-artifact@v5 y
+     deploy-pages@v5.
+   - Se incluyen los archivos ocultos en el artefacto (.nojekyll).
+
+5. Cambio de vista involuntario
+   - Cualquier clic en la página, por ejemplo al marcar un filtro,
+     regresaba de la tabla al grafo. La causa era que el manejador del
+     selector de vistas también quedaba asociado al <body>.

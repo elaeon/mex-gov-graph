@@ -15,9 +15,24 @@ import {
   BUDGET_FIELDS,
   METRIC_LABELS,
 } from "./format.js";
-import { PODER_COLORS, TYPE_COLORS, EDGE_COLORS, theme, readTheme, edgeBaseColor, dimColor, nodeColor } from "./colors.js";
+import {
+  PODER_COLORS,
+  TYPE_COLORS,
+  EDGE_COLORS,
+  EXEC_BINS,
+  EXEC_SPECIAL,
+  theme,
+  readTheme,
+  edgeBaseColor,
+  dimColor,
+  nodeColor,
+  execInfo,
+  execColor,
+  execLabel,
+} from "./colors.js";
 import { createRadialMode } from "./mode-radial.js";
 import { createVinculosMode } from "./mode-vinculos.js";
+import { createTableView } from "./table-view.js";
 
 const DATA_URL = "graph/mexico_government_graph_2025.json";
 const TYPE_ORDER = ["poder", "ramo", "unidad_responsable", "entidad_federativa", "ley"];
@@ -26,6 +41,7 @@ const PODER_ORDER = ["ejecutivo", "legislativo", "judicial", "autonomo"];
 /* Tipos de visualización. Cada modo decide dónde van los nodos; el resto (datos, despliegue,
  * filtros, panel, búsqueda, cámara) es común. */
 const DEFAULT_MODE = "radial";
+const TABLE = "tabla"; // la tabla no es un modo del grafo: se abre encima y conserva el modo de abajo
 const MODE_HINTS = {
   radial: "Cada <b>anillo</b> es un nivel de la jerarquía y cada <b>sector</b> de color, un poder. Los nodos tienen posición fija.",
   vinculos: "Los nodos se acomodan por sus <b>vínculos</b>: lo relacionado queda cerca, y los vecinos se recorren al desplegar.",
@@ -43,6 +59,7 @@ let renderer = null;
 let searchIndex = [];
 let mode = null; // modo de visualización activo
 const modes = {};
+let table = null; // vista de tabla
 
 const state = {
   hovered: null,
@@ -50,6 +67,7 @@ const state = {
   focus: null,
   focusSet: new Set(),
   metric: "ejercido",
+  colorBy: "poder", // "poder" | "ejecucion"
   allowed: new Set(), // nodos permitidos por los filtros
   expanded: new Set(), // nodos desplegados
   revealers: new Map(), // nodo no base -> Set de nodos que lo desplegaron
@@ -95,6 +113,12 @@ function edgeSize(e, metric) {
   return 1 + 4.5 * t * t;
 }
 
+/** Color de un nodo según el criterio elegido (poder o ejecución del presupuesto). */
+function colorOf(n) {
+  if (state.colorBy === "ejecucion") return execColor(n.tipo === "ley" ? "sinDato" : execInfo(budgetOf(n)).key);
+  return nodeColor(n);
+}
+
 /** Nombre para mostrar: los ramos llevan su clave para distinguirlos de UR homónimas. */
 function displayName(n) {
   return n.tipo === "ramo" ? `${n.clave} · ${n.nombre}` : n.nombre;
@@ -125,7 +149,7 @@ function buildGraph(data) {
     graph.addNode(n.id, {
       label: shortLabel(displayName(n), 48),
       size: sizeFor(n, state.metric),
-      color: nodeColor(n),
+      color: colorOf(n),
       tipo: n.tipo,
       // Solo los poderes llevan su nombre siempre; el resto, al pasar el cursor o al seleccionarlo
       forceLabel: n.tipo === "poder",
@@ -157,10 +181,10 @@ function parentOf(node) {
 /* ------------------------------------------------------------------ *
  * Filtros
  * ------------------------------------------------------------------ */
-function isNodeAllowed(id) {
+function isNodeAllowed(id, { ignoreTipo = false } = {}) {
   const n = raw.get(id);
   const f = state.filters;
-  if (!f.tipo.has(n.tipo)) return false;
+  if (!ignoreTipo && !f.tipo.has(n.tipo)) return false;
   if (n.poder && PODER_COLORS[n.poder] && !f.poder.has(n.poder)) return false;
   const k = tipoUrKey(n);
   if (k && !f.tipoUr.has(k)) return false;
@@ -487,7 +511,8 @@ function drawBackdrop() {
   mode.drawBackdrop?.(ctx, renderer, fontFamily);
 
   ctx.lineWidth = 1.75;
-  ctx.strokeStyle = theme.accent;
+  // Con la escala de ejecución (que usa azules) el anillo va en gris para no confundirse con un dato
+  ctx.strokeStyle = state.colorBy === "ejecucion" ? theme.muted : theme.accent;
   view.forEachNode((id, a) => {
     if (!a.more || !state.allowed.has(id) || id === state.selected) return;
     if (state.focus && !state.focusSet.has(id)) return;
@@ -554,6 +579,7 @@ function createRenderer() {
     const b = budgetOf(n);
     const metric = state.metric;
     const amount = b ? `${METRIC_LABELS[metric]}: <b>${formatMoney(b[metric])}</b>` : "";
+    const exec = state.colorBy === "ejecucion" && b ? execText(b) : "";
     const metaTxt = [NODE_TYPE_LABELS[n.tipo], n.poder && PODER_LABELS[n.poder]].filter(Boolean).join(" · ");
     const more = state.expanded.has(node) ? 0 : hiddenCount(node);
     const hint = more
@@ -564,6 +590,7 @@ function createRenderer() {
     tooltip.innerHTML = `<div class="t-name">${escapeHtml(displayName(n))}</div>
       <div class="t-meta">${escapeHtml(metaTxt)}</div>
       ${amount ? `<div class="t-amount">${amount}</div>` : ""}
+      ${exec ? `<div class="t-exec"><span class="exec-sw" style="background:${graph.getNodeAttribute(node, "color")}"></span>${exec}</div>` : ""}
       ${hint ? `<div class="t-hint">${hint}</div>` : ""}`;
     tooltip.hidden = false;
     positionTooltip(x, y);
@@ -737,7 +764,7 @@ function setMode(name) {
   mode = modes[name];
   mode.activate({ from: prev?.name });
   document.body.dataset.mode = name;
-  document.querySelectorAll("[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === name)));
+  syncViewButtons();
   $("#mode-hint").innerHTML = MODE_HINTS[name];
   try {
     localStorage.setItem("vista", name);
@@ -749,13 +776,89 @@ function setMode(name) {
   mode.whenSettled(() => (state.selected ? frameFocus(state.selected, [...state.extra]) : frameAll({ zoomIn: true })));
 }
 
+function currentView() {
+  return table?.isOpen ? TABLE : mode.name;
+}
+
+function syncViewButtons() {
+  const v = currentView();
+  document.querySelectorAll(".mode-switch [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === v)));
+}
+
+/** Cambia entre los modos del grafo y la tabla. */
+function setView(name) {
+  if (name === TABLE) {
+    if (table.isOpen) return;
+    table.open();
+    document.body.dataset.view = TABLE;
+    $("#tooltip").hidden = true;
+    syncViewButtons();
+    writeHash();
+    return;
+  }
+  const wasTable = table?.isOpen;
+  if (wasTable) {
+    table.close();
+    document.body.dataset.view = "grafo";
+  }
+  setMode(name);
+  syncViewButtons();
+  if (wasTable) {
+    writeHash();
+    renderer.refresh();
+  }
+}
+
 /* ------------------------------------------------------------------ *
- * Enlace (#vista=radial&nodo=ramo:12)
+ * Color de los nodos: por poder o por ejecución del presupuesto
+ * ------------------------------------------------------------------ */
+function setColorBy(value) {
+  value = value === "ejecucion" ? "ejecucion" : "poder";
+  $("#color-select").value = value;
+  document.body.dataset.color = value;
+  if (value === state.colorBy) return;
+  state.colorBy = value;
+  applyColors();
+  if (renderer) writeHash();
+}
+
+/** Recalcula el color de todos los nodos (cambio de criterio o de tema claro/oscuro). */
+function applyColors() {
+  const upd = (id, attrs) => ({ ...attrs, color: colorOf(raw.get(id)) });
+  graph.updateEachNodeAttributes(upd, { attributes: ["color"] });
+  view.updateEachNodeAttributes(upd, { attributes: ["color"] });
+  renderLegend();
+  if (state.selected) renderDetails(state.selected);
+  table?.refresh();
+}
+
+function renderLegend() {
+  const wrap = $("#exec-legend-wrap");
+  wrap.hidden = state.colorBy !== "ejecucion";
+  if (wrap.hidden) return;
+  const counts = {};
+  for (const n of raw.values()) {
+    const k = n.tipo === "ley" ? "sinDato" : execInfo(budgetOf(n)).key;
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  const item = (bin) => `<li><span class="swatch" style="background:${execColor(bin.key)}"></span>
+    <span class="name">${escapeHtml(execLabel(bin.key))}</span><span class="count">${formatInt(counts[bin.key] || 0)}</span></li>`;
+  $("#exec-legend").innerHTML =
+    `<li class="arm">Subejercicio</li>${EXEC_BINS.slice(0, 3).map(item).join("")}` +
+    item(EXEC_BINS[3]) +
+    `<li class="arm">Sobreejercicio</li>${EXEC_BINS.slice(4).map(item).join("")}` +
+    `<li class="arm">Otros</li>${item(EXEC_SPECIAL.sinAprobado)}${item(EXEC_SPECIAL.sinDato)}`;
+}
+
+/* ------------------------------------------------------------------ *
+ * Enlace (#vista=radial&nodo=ramo:12&color=ejecucion)
  * ------------------------------------------------------------------ */
 function readHash() {
   const out = {};
   const v = location.hash.match(/vista=([a-z]+)/);
   if (v) out.vista = v[1];
+  const c = location.hash.match(/color=([a-z]+)/);
+  out.color = c ? c[1] : null;
   const m = location.hash.match(/nodo=([^&]+)/);
   if (m) {
     const id = decodeURIComponent(m[1]);
@@ -765,8 +868,9 @@ function readHash() {
 }
 
 function writeHash() {
-  const parts = [`vista=${mode.name}`];
+  const parts = [`vista=${currentView()}`];
   if (state.selected) parts.push(`nodo=${encodeURIComponent(state.selected)}`);
+  if (state.colorBy !== "poder") parts.push(`color=${state.colorBy}`);
   history.replaceState(null, "", `#${parts.join("&")}`);
 }
 
@@ -856,6 +960,17 @@ function budgetTable(b) {
     .join("")}</tbody></table>`;
 }
 
+const pctFmt = new Intl.NumberFormat("es-MX", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** "Ejercido: 112.3% del aprobado (sobreejercicio)" */
+function execText(b) {
+  const { key, ratio } = execInfo(b);
+  if (key === "sinAprobado") return "Sin monto aprobado: todo lo ejercido fue adicional";
+  if (ratio === null) return "";
+  const kind = ratio < 0.95 ? " (subejercicio)" : ratio >= 1.05 ? " (sobreejercicio)" : "";
+  return `Ejercido: ${pctFmt.format(ratio * 100)}% del aprobado${kind}`;
+}
+
 const LIST_LIMIT = 12;
 
 function listSection(title, items, key) {
@@ -909,10 +1024,14 @@ function renderDetails(node) {
   if (b) {
     const label = n.tipo === "entidad_federativa" ? "Transferencias recibidas" : "Presupuesto";
     let bar = "";
-    if (b.aprobado > 0 && b.ejercido !== undefined) {
-      const pct = (b.ejercido / b.aprobado) * 100;
-      bar = `<div class="bar" aria-hidden="true"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></div>
-        <div class="bar-label">Ejercido: ${pct.toFixed(1)}% del aprobado</div>`;
+    const ex = execInfo(b);
+    const barColor = state.colorBy === "ejecucion" ? execColor(ex.key) : "";
+    if (ex.ratio !== null) {
+      const pct = ex.ratio * 100;
+      bar = `<div class="bar" aria-hidden="true"><span style="width:${Math.min(100, pct).toFixed(1)}%${barColor ? `;background:${barColor}` : ""}"></span></div>
+        <div class="bar-label">${execText(b)}</div>`;
+    } else if (ex.key === "sinAprobado") {
+      bar = `<div class="bar-label">${execText(b)}</div>`;
     }
     parts.push(`<div class="d-hero">
       <div class="label">${label} ${METRIC_LABELS[metric].toLowerCase()}</div>
@@ -1088,8 +1207,11 @@ function buildFilters(data) {
       computeFocus();
       renderer.refresh();
       if (state.selected) renderDetails(state.selected);
+      table.refresh();
     }
   });
+
+  $("#color-select").addEventListener("change", (ev) => setColorBy(ev.target.value));
 
   $("#metric-select").addEventListener("change", (ev) => {
     state.metric = ev.target.value;
@@ -1276,7 +1398,7 @@ function setupControls() {
   $("#btn-zoom-out").addEventListener("click", () => camera().animatedUnzoom({ duration: 300 }));
   $("#btn-reset").addEventListener("click", () => frameAll({ zoomIn: true, duration: 500 }));
 
-  document.querySelectorAll("[data-mode]").forEach((btn) => btn.addEventListener("click", () => setMode(btn.dataset.mode)));
+  document.querySelectorAll(".mode-switch [data-mode]").forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.mode)));
 
   const fsBtn = $("#btn-fullscreen");
   if (!document.fullscreenEnabled) fsBtn.hidden = true;
@@ -1306,8 +1428,9 @@ function setupControls() {
   });
 
   window.addEventListener("hashchange", () => {
-    const { vista, nodo } = readHash();
-    if (vista && vista !== mode.name) setMode(vista);
+    const { vista, nodo, color } = readHash();
+    setColorBy(color);
+    if (vista && vista !== currentView()) setView(vista);
     if (nodo !== state.selected) selectNode(nodo);
   });
 
@@ -1316,6 +1439,7 @@ function setupControls() {
     const upd = (id, attrs) => ({ ...attrs, color: edgeBaseColor(attrs.tipo) });
     graph.updateEachEdgeAttributes(upd, { attributes: ["color"] });
     view.updateEachEdgeAttributes(upd);
+    applyColors(); // la escala de ejecución tiene tonos propios para cada tema
     renderer.refresh();
   });
 }
@@ -1344,11 +1468,28 @@ async function main() {
     meta = data.meta;
 
     loaderText.textContent = "Construyendo el grafo…";
+    state.colorBy = readHash().color === "ejecucion" ? "ejecucion" : "poder";
     buildGraph(data);
     recomputeAllowed();
     buildFilters(data);
     buildSearchIndex();
     renderStats();
+    setColorBy(state.colorBy);
+    renderLegend();
+    table = createTableView({
+      raw,
+      budgetOf,
+      colorOf: (id) => graph.getNodeAttribute(id, "color"),
+      ramoOf: (n) => {
+        const r = ramoId(n);
+        return r ? raw.get(r) : null;
+      },
+      passesFilters: (id) => isNodeAllowed(id, { ignoreTipo: true }),
+      onOpen: (id) => {
+        setView(mode.name);
+        selectNode(id);
+      },
+    });
 
     const ctx = { graph, view, raw, state, parentOf, sizeFor, metrics: Object.keys(METRIC_LABELS) };
     modes.radial = createRadialMode(ctx);
@@ -1365,10 +1506,12 @@ async function main() {
     frameAll({ zoomIn: true, duration: 0 });
     loader.classList.add("done");
     // Depuración desde la consola
-    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, selectNode, expand, collapse, toggleExpand };
+    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand };
 
-    const initial = readHash().nodo;
-    if (initial) selectNode(initial, { updateHash: false });
+    const initial = readHash();
+    if (initial.nodo) selectNode(initial.nodo, { updateHash: false });
+    if (initial.vista === TABLE) setView(TABLE);
+    document.body.dataset.view = currentView() === TABLE ? TABLE : "grafo";
   } catch (err) {
     console.error(err);
     loader.classList.remove("done");

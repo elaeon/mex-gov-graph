@@ -74,7 +74,21 @@
       </section>
 
       <section class="panel-section">
-        <h2>Poder <span class="hint-inline">(color)</span></h2>
+        <h2>Color del nodo</h2>
+        <label class="select-label" for="color-select">Colorear por</label>
+        <select id="color-select">
+          <option value="poder">Poder</option>
+          <option value="ejecucion">Ejecución del presupuesto</option>
+        </select>
+        <div id="exec-legend-wrap" hidden>
+          <p class="hint">Porcentaje ejercido del monto aprobado (número de nodos de todos los niveles):</p>
+          <ul class="exec-legend" id="exec-legend"></ul>
+          <p class="hint">Un sobreejercicio puede venir de ampliaciones autorizadas o de reestructuras. Montos nominales.</p>
+        </div>
+      </section>
+
+      <section class="panel-section">
+        <h2>Poder <span class="hint-inline only-color-poder">(color)</span></h2>
         <div class="checks" id="filter-poder"></div>
       </section>
 
@@ -99,7 +113,8 @@
           <li><b>Pasa el cursor</b> sobre un nodo para ver un recuadro con su nombre y monto, y resaltar sus conexiones.</li>
           <li><b>Haz clic</b> en un nodo para ver su detalle y desplegar sus dependencias. Un <span class="ring-sample" aria-hidden="true"></span> <b>anillo</b> alrededor de un nodo indica que tiene conexiones por mostrar.</li>
           <li><b>Clic de nuevo</b> sobre el nodo seleccionado para ocultarlas.</li>
-          <li>Cambia entre <b>Radial</b> (por niveles) y <b>Vínculos</b> (por relaciones) con el selector sobre el grafo.</li>
+          <li>Cambia entre <b>Radial</b> (por niveles), <b>Vínculos</b> (por relaciones) y <b>Tabla</b> (para ordenar, comparar y descargar montos) con el selector de arriba.</li>
+          <li>En <b>Color del nodo</b> elige <b>Ejecución</b> para ver qué gastó menos (naranja) o más (azul) de lo aprobado.</li>
           <li><b>Arrastra</b> un nodo para moverlo; rueda o pellizco para acercar.</li>
           <li>Pulsa <kbd>/</kbd> para buscar y <kbd>Esc</kbd> para cerrar.</li>
         </ul>
@@ -117,6 +132,9 @@
           </button>
           <button type="button" data-mode="vinculos" aria-pressed="false" title="Acomodo por relaciones: lo vinculado queda cerca">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 8.3 10.8 16M15.9 7.8 13.2 16M8.5 6.8l7-.6"/></svg>Vínculos
+          </button>
+          <button type="button" data-mode="tabla" aria-pressed="false" title="Tabla para ordenar, comparar y descargar los montos">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg>Tabla
           </button>
         </div>
         <div id="view-status" class="view-status" aria-live="polite"></div>
@@ -136,6 +154,8 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
         </button>
       </div>
+
+      <section id="table-view" class="table-view" aria-label="Tabla de presupuesto" hidden></section>
 
       <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
 
