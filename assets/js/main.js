@@ -13,6 +13,11 @@ import {
   SIN_CLASIFICAR,
   EDGE_TYPES,
   EDGE_STEP,
+  BASE_EDGES,
+  FUNC_TYPES,
+  isFunc,
+  LAYERS,
+  LAYER_OF,
   BUDGET_FIELDS,
   METRIC_LABELS,
 } from "./format.js";
@@ -39,9 +44,12 @@ import { MEASURES, MONEY_METRICS, createMeasures } from "./measures.js";
 import { shortestPath } from "./path.js";
 import { createFlowLayer } from "./flows.js";
 import { createHitTest } from "./hit.js";
+import { loadData } from "./data.js";
+import { createBreakdown } from "./breakdown.js";
 
-const VERSION = "1.0.3";
-const DATA_URL = "graph/mexico_government_graph_2025.json";
+const VERSION = "1.1.0";
+const DATA_URL = "graph/mexico_government_graph_extendido_2025.compacto.json"; // la genera scripts/compactar.py
+const DOWNLOAD_URL = "graph/mexico_government_graph_extendido_2025.json"; // los mismos datos, legibles
 // Modo para insertar en otra página (<iframe>): sin barras, solo el grafo
 const EMBED = /(?:^#|&)embed=1(?:&|$)/.test(location.hash);
 const TYPE_ORDER = ["poder", "ramo", "unidad_responsable", "entidad_federativa", "ley"];
@@ -55,10 +63,15 @@ const MONEY_EDGES = ["administra", "financia", "transfiere_a"];
 // Tipos a los que se aplica el umbral de tamaño (los poderes y las leyes siempre se ven)
 const THRESHOLD_TYPES = new Set(["ramo", "unidad_responsable", "entidad_federativa"]);
 // En las rutas, las relaciones de fundamento legal cuentan doble: se prefieren la jerarquía y el dinero
-const PATH_WEIGHT = { fundamento: 2 };
+// Las capas de gasto, más: casi todos los entes gastan en la Ciudad de México o en "Función Pública"
+const PATH_WEIGHT = { fundamento: 2, agrupa: 2, destina_a: 3, gasta_en: 3 };
+const MAX_ZOOM_OUT = 60; // cuánto se puede alejar la cámara (en un teléfono, el radial completo lo necesita)
 const HOVER_RADIUS = 7; // px mínimos del nodo bajo el cursor, para ver cuál se tomó
 const HOVER_EDGE = 2; // px mínimos de las relaciones del nodo bajo el cursor
 const PATH = "__path"; // "revelador" de los nodos que se muestran por una ruta
+const LAYER = "__capa"; // "revelador" de los nodos que trae una capa encendida
+// Vecinos que se despliegan por cada relación de una capa (los de mayor gasto); el panel los lista todos
+const LAYER_LIMIT = 40;
 const TABLE = "tabla"; // la tabla no es un modo del grafo: se abre encima y conserva el modo de abajo
 const MODE_HINTS = {
   radial: "Cada <b>anillo</b> es un nivel de la jerarquía y cada <b>sector</b> de color, un poder. Los nodos se reparten de forma uniforme en su anillo.",
@@ -79,6 +92,7 @@ let mode = null; // modo de visualización activo
 const modes = {};
 let table = null; // vista de tabla
 let share = null; // menú "Compartir"
+let breakdown = null; // en qué y dónde gasta cada ente (ver breakdown.js)
 let measures = null; // valores de cada medida de tamaño por nodo
 let flows = null; // capa de partículas de los flujos de dinero
 const FLOW_NODES = new Set(); // nodos con alguna relación de dinero
@@ -97,6 +111,7 @@ const state = {
   minPass: null, // Set de nodos que pasan el umbral (y sus ancestros), o null sin umbral
   forced: new Set(), // nodos que se pidieron explícitamente (búsqueda, enlace): ignoran umbral y flujos
   flowsOnly: false, // vista "Flujos de dinero"
+  layers: new Set(), // capas encendidas (ver LAYERS)
   savedEdges: null, // relaciones activas antes de entrar a "Flujos de dinero"
   path: null, // { from, to, nodes, edges, nodeSet, edgeSet }
   picking: null, // origen de una ruta mientras se elige el destino
@@ -104,14 +119,15 @@ const state = {
   colorBy: "poder", // "poder" | "ejecucion"
   allowed: new Set(), // nodos permitidos por los filtros
   expanded: new Set(), // nodos desplegados
+  allShown: false, // se acaba de usar "Mostrar todo"
   revealers: new Map(), // nodo no base -> Set de nodos que lo desplegaron
   extra: new Set(), // nodos desplegados en cadena desde la selección (se resaltan con ella)
   autoBy: new Map(), // nodo desplegado automáticamente -> quien lo desplegó (p. ej. Secretaría -> ramo)
   filters: {
     poder: new Set(Object.keys(PODER_COLORS)),
-    tipo: new Set(TYPE_ORDER),
+    tipo: new Set([...TYPE_ORDER, ...FUNC_TYPES]),
     tipoUr: new Set(),
-    edges: new Set(Object.keys(EDGE_TYPES)),
+    edges: new Set(BASE_EDGES),
   },
   dragged: null,
   dragMoved: false,
@@ -168,6 +184,23 @@ function isBase(id) {
   return t === "poder" || t === "ramo";
 }
 
+/** ¿La relación se dibuja? Las de una capa, solo si está encendida. */
+function layerOn(tipo) {
+  const layer = LAYER_OF[tipo];
+  return !layer || state.layers.has(layer);
+}
+
+/** Nodos que se pueden mostrar con las capas actuales. */
+function isAvailable(n) {
+  return !isFunc(n) || state.layers.has("funcion");
+}
+
+function availableCount() {
+  let c = 0;
+  for (const n of raw.values()) if (isAvailable(n)) c++;
+  return c;
+}
+
 function buildGraph(data) {
   for (const n of data.nodes) raw.set(n.id, n);
   measures = createMeasures({ raw, budgetOf });
@@ -177,8 +210,9 @@ function buildGraph(data) {
       size: sizeFor(n, state.sizeBy),
       color: colorOf(n),
       tipo: n.tipo,
-      // Solo los poderes llevan su nombre siempre; el resto, al pasar el cursor o al seleccionarlo
-      forceLabel: n.tipo === "poder",
+      // Solo los poderes (y las finalidades, las raíces de su capa) llevan su nombre siempre; el
+      // resto, al pasar el cursor o al seleccionarlo
+      forceLabel: n.tipo === "poder" || n.tipo === "finalidad",
       labelSize: n.tipo === "poder" ? 16 : n.tipo === "ramo" ? 13 : 12,
       labelWeight: n.tipo === "poder" ? "700" : n.tipo === "ramo" ? "600" : "normal",
     });
@@ -186,6 +220,8 @@ function buildGraph(data) {
   for (const e of data.edges) {
     graph.addEdge(e.source, e.target, {
       ...e,
+      // La clasificación del gasto también es un árbol: se usa igual que la jerarquía
+      jerarquico: e.jerarquico || e.tipo === "agrupa",
       size: edgeSize(e, state.metric),
       color: edgeBaseColor(e.tipo),
     });
@@ -214,7 +250,7 @@ function parentOf(node) {
 function isNodeAllowed(id, { ignoreTipo = false } = {}) {
   const n = raw.get(id);
   const f = state.filters;
-  if (!ignoreTipo && !f.tipo.has(n.tipo)) return false;
+  if (!ignoreTipo && (!isAvailable(n) || !f.tipo.has(n.tipo))) return false;
   if (n.poder && PODER_COLORS[n.poder] && !f.poder.has(n.poder)) return false;
   const k = tipoUrKey(n);
   if (k && !f.tipoUr.has(k)) return false;
@@ -269,11 +305,18 @@ function applyFilters() {
 /** Vecinos que se mostrarían al desplegar un nodo (respetando filtros). */
 function candidatesOf(id) {
   const out = new Set();
+  const spend = {}; // relaciones de las capas de gasto: solo las mayores
   graph.forEachEdge(id, (edge, attrs, s, t) => {
     if (!state.filters.edges.has(attrs.tipo)) return;
     const other = s === id ? t : s;
-    if (state.allowed.has(other)) out.add(other);
+    if (!state.allowed.has(other)) return;
+    if (LAYER_OF[attrs.tipo] && attrs.monto) (spend[attrs.tipo] ||= []).push([other, attrs.monto.ejercido]);
+    else out.add(other);
   });
+  for (const list of Object.values(spend)) {
+    if (list.length > LAYER_LIMIT) list.sort((a, b) => b[1] - a[1]).length = LAYER_LIMIT;
+    for (const [other] of list) out.add(other);
+  }
   return [...out];
 }
 
@@ -290,10 +333,30 @@ function addToView(id, near = null, index = 0, total = 1) {
   const p = mode.place(id, near, index, total);
   view.addNode(id, { ...a, x: p.x, y: p.y });
   graph.forEachEdge(id, (edge, attrs, s, t) => {
+    if (!layerOn(attrs.tipo)) return;
     const other = s === id ? t : s;
     if (view.hasNode(other) && !view.hasEdge(edge)) view.addEdgeWithKey(edge, s, t, { ...attrs });
   });
   return true;
+}
+
+let batchDepth = 0;
+
+/**
+ * Agrupa cambios en la vista. Sigma vuelve a procesar todo el grafo por cada relación que se quita:
+ * con miles, la página se congela y la memoria se dispara. Aquí lo procesa una sola vez, al final.
+ */
+function batch(fn) {
+  if (!renderer) return fn();
+  if (batchDepth++ === 0) renderer.refresh = () => renderer;
+  try {
+    return fn();
+  } finally {
+    if (--batchDepth === 0) {
+      delete renderer.refresh; // vuelve el método de sigma
+      renderer.refresh({ schedule: true });
+    }
+  }
 }
 
 function removeFromView(id) {
@@ -324,7 +387,7 @@ function expand(id, { chain = true } = {}) {
   let added = [...fresh];
   if (chain) {
     const kids = fresh.filter((c) => parentOf(c) === id);
-    if (kids.length === 1 && hiddenCount(kids[0]) > 0) {
+    if (kids.length === 1 && !isFunc(raw.get(kids[0])) && hiddenCount(kids[0]) > 0) {
       state.autoBy.set(kids[0], id);
       added = added.concat(kids[0], expand(kids[0], { chain: true }));
     }
@@ -333,6 +396,10 @@ function expand(id, { chain = true } = {}) {
 }
 
 function collapse(id) {
+  batch(() => collapseNode(id));
+}
+
+function collapseNode(id) {
   state.expanded.delete(id);
   state.autoBy.delete(id);
   const orphans = [];
@@ -384,13 +451,34 @@ function addBaseNodes() {
   graph.forEachNode((id) => {
     if (isBase(id) && state.allowed.has(id)) addToView(id);
   });
+  addLayerRoots();
 }
 
-function resetView() {
-  for (const id of view.nodes()) if (!isBase(id)) removeFromView(id);
+/** Punto de partida de cada capa encendida: las finalidades del gasto o los estados. */
+function addLayerRoots() {
+  for (const [layer, tipo] of [["funcion", "finalidad"], ["estado", "entidad_federativa"]]) {
+    if (!state.layers.has(layer)) continue;
+    const ids = [...state.allowed].filter((id) => raw.get(id).tipo === tipo);
+    ids.forEach((id, i) => {
+      addToView(id, null, i, ids.length);
+      addRevealer(id, LAYER);
+    });
+  }
+}
+
+/** Solo los nodos iniciales, sin nada desplegado. */
+function clearView() {
+  batch(() => {
+    for (const id of view.nodes()) if (!isBase(id)) removeFromView(id);
+  });
   state.expanded.clear();
   state.revealers.clear();
   state.autoBy.clear();
+  state.allShown = false;
+}
+
+function resetView() {
+  clearView();
   mode.reset();
   addBaseNodes();
   afterStructureChange({ alpha: 0.8 });
@@ -412,6 +500,7 @@ function showAll() {
     cands.forEach((c) => addRevealer(c, id));
     state.expanded.add(id);
   }
+  state.allShown = true;
   afterStructureChange({ alpha: 1, preTicks: 220 });
 }
 
@@ -423,7 +512,7 @@ function updateCounts() {
     },
     // sin "hints": obliga a sigma a reindexar (puede haber nodos recién agregados)
   );
-  $("#view-status").textContent = `Mostrando ${formatInt(shownCount())} de ${formatInt(graph.order)} nodos${state.flowsOnly ? " · flujos de dinero" : ""}`;
+  $("#view-status").textContent = `Mostrando ${formatInt(shownCount())} de ${formatInt(availableCount())} nodos${state.flowsOnly ? " · flujos de dinero" : ""}`;
 }
 
 /** Nodos de la vista que los filtros (umbral incluido) dejan ver. */
@@ -594,7 +683,8 @@ function edgeReducer(edge, data) {
 
 /** Partículas de una relación con monto: solo si está a la vista y no atenuada. */
 function flowStyle(edge, attrs) {
-  if (table?.isOpen || !state.filters.edges.has(attrs.tipo)) return null;
+  // Las capas de gasto son un desglose, no dinero que pase de un ente a otro
+  if (table?.isOpen || LAYER_OF[attrs.tipo] || !state.filters.edges.has(attrs.tipo)) return null;
   const [s, t] = view.extremities(edge);
   if (!state.allowed.has(s) || !state.allowed.has(t)) return null;
   const near = state.hovered && (s === state.hovered || t === state.hovered);
@@ -611,7 +701,8 @@ let viewCenter = null; // centro del layout en pantalla (para las etiquetas radi
 
 /**
  * Etiqueta con halo y contador "+N" de conexiones ocultas. En el modo radial se escribe a lo largo
- * del radio, hacia fuera; en el lado izquierdo se voltea para leerse de izquierda a derecha.
+ * del radio, hacia fuera; en el lado izquierdo se voltea para leerse de izquierda a derecha. Las del
+ * anillo de afuera (la clasificación del gasto) van hacia dentro, para que no se corten.
  */
 function drawLabel(ctx, data, settings) {
   if (!data.label) return;
@@ -620,15 +711,16 @@ function drawLabel(ctx, data, settings) {
   ctx.save();
   ctx.font = `${weight} ${size}px ${settings.labelFont}`;
   ctx.translate(data.x, data.y);
-  let flip = false;
+  let left = false; // el texto va a la izquierda del nodo
   if (mode.radialLabels && viewCenter) {
     const ang = Math.atan2(data.y - viewCenter.y, data.x - viewCenter.x);
-    flip = Math.cos(ang) < 0;
-    ctx.rotate(flip ? ang + Math.PI : ang);
+    const turned = Math.cos(ang) < 0;
+    ctx.rotate(turned ? ang + Math.PI : ang);
+    left = turned !== isFunc(data);
   }
   const off = data.size + 5;
   const w = ctx.measureText(data.label).width;
-  const x = flip ? -off - w : off;
+  const x = left ? -off - w : off;
   ctx.lineJoin = "round";
   ctx.lineWidth = 4;
   ctx.strokeStyle = theme.halo;
@@ -641,7 +733,7 @@ function drawLabel(ctx, data, settings) {
     ctx.font = `600 ${fs}px ${settings.labelFont}`;
     const pw = ctx.measureText(text).width + 10;
     const ph = fs + 6;
-    const px = flip ? x - 6 - pw : x + w + 6;
+    const px = left ? x - 6 - pw : x + w + 6;
     ctx.fillStyle = theme.accent;
     ctx.beginPath();
     if (ctx.roundRect) ctx.roundRect(px, -ph / 2, pw, ph, ph / 2);
@@ -720,7 +812,7 @@ function createRenderer() {
     defaultDrawNodeHover: drawHover,
     minEdgeThickness: 1,
     minCameraRatio: 0.08,
-    maxCameraRatio: 30,
+    maxCameraRatio: MAX_ZOOM_OUT,
     stagePadding: 20,
   });
   // Marco de coordenadas fijo (1 unidad ≈ 1 px con zoom 1): la vista no "salta" al agregar nodos.
@@ -932,7 +1024,7 @@ function cameraTarget(ids, { screenPad = 0 } = {}) {
   const pw = Math.abs(b.x - a.x) + 2 * PAD;
   const ph = Math.abs(b.y - a.y) + 2 * PAD;
   let ratio = Math.max(pw / Math.max(200, w - 2 * screenPad), ph / Math.max(200, h - 2 * screenPad));
-  ratio = Math.min(Math.max(ratio, mode.minRatio), 30);
+  ratio = Math.min(Math.max(ratio, mode.minRatio), MAX_ZOOM_OUT);
   const center = renderer.graphToViewport({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, { cameraState: base });
   const c = renderer.viewportToFramedGraph(center, { cameraState: base });
   const target = { x: c.x, y: c.y, ratio, angle: camera.angle };
@@ -1067,6 +1159,7 @@ function renderLegend() {
   if (wrap.hidden) return;
   const counts = {};
   for (const n of raw.values()) {
+    if (!isAvailable(n)) continue;
     const k = n.tipo === "ley" ? "sinDato" : execInfo(budgetOf(n)).key;
     counts[k] = (counts[k] || 0) + 1;
   }
@@ -1099,6 +1192,8 @@ function readHash() {
   out.min = mn ? Number(mn[1]) : 0;
   out.orden = /(?:^#|&)orden=1(?:&|$)/.test(location.hash);
   out.flujos = /(?:^#|&)flujos=1(?:&|$)/.test(location.hash);
+  const cp = location.hash.match(/capas=([a-z,]+)/);
+  out.capas = cp ? cp[1].split(",").filter((k) => LAYERS[k]) : [];
   const r = location.hash.match(/ruta=([^&]+)/);
   out.ruta = null;
   if (r) {
@@ -1116,6 +1211,7 @@ function hashFor({ embed = EMBED } = {}) {
   if (state.sizeBy !== "ejercido") parts.push(`tam=${state.sizeBy}`);
   if (state.minPct) parts.push(`min=${state.minPct}`);
   if (state.sorted && mode.name === "radial") parts.push("orden=1");
+  if (state.layers.size) parts.push(`capas=${Object.keys(LAYERS).filter((k) => state.layers.has(k)).join(",")}`);
   if (state.flowsOnly) parts.push("flujos=1");
   if (embed) parts.push("embed=1");
   return `#${parts.join("&")}`;
@@ -1146,7 +1242,8 @@ function downloadPng({ source } = {}) {
   const sizeName =
     (state.sizeBy !== "ejercido" ? ` · Tamaño: ${MEASURES[state.sizeBy].label.toLowerCase()}` : "") +
     (state.sorted && mode.name === "radial" ? " · De menor a mayor (manecillas del reloj)" : "") +
-    (state.minPct ? ` · Sin el ${state.minPct}% más pequeño` : "");
+    (state.minPct ? ` · Sin el ${state.minPct}% más pequeño` : "") +
+    (state.layers.size ? ` · ${Object.keys(LAYERS).filter((k) => state.layers.has(k)).map((k) => LAYERS[k].label).join(" y ")}` : "");
   const legend =
     state.colorBy === "ejecucion"
       ? [...EXEC_BINS, EXEC_SPECIAL.sinAprobado].map((b) => ({ color: execColor(b.key), label: execLabel(b.key) }))
@@ -1154,6 +1251,7 @@ function downloadPng({ source } = {}) {
           ...PODER_ORDER.map((p) => ({ color: PODER_COLORS[p], label: PODER_LABELS[p] })),
           { color: TYPE_COLORS.entidad_federativa, label: NODE_TYPE_PLURAL.entidad_federativa },
           { color: TYPE_COLORS.ley, label: NODE_TYPE_PLURAL.ley },
+          ...(state.layers.has("funcion") ? [{ color: TYPE_COLORS.funcion, label: NODE_TYPE_PLURAL.funcion }] : []),
         ];
   const css = getComputedStyle(document.documentElement);
   const slugOf = (id) => id.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
@@ -1166,7 +1264,7 @@ function downloadPng({ source } = {}) {
         : "";
   return exportPng(renderer, {
     title: "Gobierno de México 2025 · Poderes, ramos y presupuesto",
-    subtitle: `${viewName} · ${colorName}${sizeName}${sel} · ${formatInt(shownCount())} de ${formatInt(graph.order)} nodos`,
+    subtitle: `${viewName} · ${colorName}${sizeName}${sel} · ${formatInt(shownCount())} de ${formatInt(availableCount())} nodos`,
     legend,
     source: source || `Fuente: Cuenta Pública 2025 · ${location.host}${location.pathname}`,
     filename: `gobierno-mx-2025-${mode.name}${slug}.png`,
@@ -1212,7 +1310,7 @@ function selectNode(node, { camera = "cluster", updateHash = true, expandIt = tr
   const prev = state.selected;
   state.selected = node;
   state.extra = new Set();
-  if (node && node !== prev) collapseOutside(node);
+  if (node && node !== prev) batch(() => collapseOutside(node));
   if (node) {
     ensureVisible(node);
     if (expandIt && !state.expanded.has(node)) {
@@ -1270,10 +1368,7 @@ function showPath(from, to, { updateHash = true, camera = true } = {}) {
   // La ruta se muestra sola: se pliega todo lo desplegado y se agregan sus nodos
   state.selected = null;
   state.extra = new Set();
-  for (const id of view.nodes()) if (!isBase(id)) removeFromView(id);
-  state.expanded.clear();
-  state.revealers.clear();
-  state.autoBy.clear();
+  clearView();
   res.nodes.forEach((id, i) => {
     if (!view.hasNode(id)) addToView(id, res.nodes[i - 1] ?? null);
     addRevealer(id, PATH);
@@ -1291,9 +1386,12 @@ function showPath(from, to, { updateHash = true, camera = true } = {}) {
 function clearPath({ silent = false } = {}) {
   if (!state.path) return;
   state.path = null;
-  for (const [id, set] of [...state.revealers]) {
-    if (set.delete(PATH) && set.size === 0 && !state.expanded.has(id)) removeFromView(id);
-  }
+  batch(() => {
+    for (const [id, set] of [...state.revealers]) {
+      if (set.delete(PATH) && set.size === 0 && !state.expanded.has(id)) removeFromView(id);
+    }
+  });
+  addLayerRoots();
   if (silent) return;
   $("#details").hidden = true;
   afterStructureChange({ alpha: 0.4 });
@@ -1307,7 +1405,7 @@ function renderPath() {
   const steps = p.edges.length;
   parts.push(`<div class="d-kicker"><svg class="k-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8"/></svg>Ruta entre dos nodos</div>`);
   parts.push(`<h2 id="details-title">${escapeHtml(raw.get(p.from).nombre)} → ${escapeHtml(raw.get(p.to).nombre)}</h2>`);
-  parts.push(`<p class="path-sum">${formatInt(steps)} ${steps === 1 ? "relación" : "relaciones"} de distancia. Es la ruta más corta con las relaciones visibles; el fundamento legal cuenta doble para preferir la jerarquía y el dinero.</p>`);
+  parts.push(`<p class="path-sum">${formatInt(steps)} ${steps === 1 ? "relación" : "relaciones"} de distancia. Es la ruta más corta con las relaciones visibles; el fundamento legal cuenta doble${state.layers.size ? " y el desglose del gasto, triple," : ""} para preferir la jerarquía y el dinero.</p>`);
   parts.push(`<div class="action-row">
     <button type="button" class="action-btn" data-action="reverse-path">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg>Invertir</button>
@@ -1346,6 +1444,9 @@ function pathTo(node) {
     if (keep.has(id) || !graph.hasNode(id)) continue;
     keep.add(id);
     for (let p = parentOf(id); p; p = parentOf(p)) stack.push(p);
+    // Tras "Mostrar todo" con capas, cada nodo lo "muestran" todos los que gastan igual: solo cuenta
+    // su jerarquía, o no se plegaría nada
+    if (state.allShown && state.layers.size) continue;
     for (const r of state.revealers.get(id) || []) stack.push(r);
   }
   return keep;
@@ -1354,6 +1455,7 @@ function pathTo(node) {
 /** Solo una selección desplegada a la vez: pliega lo que no lleva al nodo nuevo. */
 function collapseOutside(node) {
   const keep = pathTo(node);
+  state.allShown = false;
   // Lo desplegado en cadena (la "Secretaría" de un ramo) es parte del nodo que lo desplegó
   for (let changed = true; changed; ) {
     changed = false;
@@ -1399,6 +1501,10 @@ function toggleExpand(node) {
 function allowNode(node) {
   const n = raw.get(node);
   const f = state.filters;
+  if (!isAvailable(n)) {
+    setLayers([...state.layers, "funcion"], { updateHash: false, keepSelection: false });
+    toast("Se encendió la capa «En qué se gasta».");
+  }
   f.tipo.add(n.tipo);
   if (n.poder && PODER_COLORS[n.poder]) f.poder.add(n.poder);
   const k = tipoUrKey(n);
@@ -1413,13 +1519,26 @@ function dotColor(id) {
   return graph.getNodeAttribute(id, "color");
 }
 
-function nodeButton(id, value = "") {
+function nodeButton(id, value = "", share = null) {
   const n = raw.get(id);
   return `<li><button type="button" data-node="${escapeHtml(id)}" title="${escapeHtml(displayName(n))}">
       <span class="dot" style="background:${dotColor(id)}"></span>
       <span class="n-name">${escapeHtml(displayName(n))}</span>
       ${value ? `<span class="n-val">${escapeHtml(value)}</span>` : ""}
+      ${share === null ? "" : shareBar(share)}
     </button></li>`;
+}
+
+/** Barra con la parte del total (el porcentaje ya va escrito junto al monto). */
+function shareBar(share) {
+  return `<span class="n-bar" aria-hidden="true"><span style="width:${Math.min(100, share * 100).toFixed(1)}%"></span></span>`;
+}
+
+/** Elemento de una lista del panel: un nodo (`id`) o solo un concepto (`name`). */
+function listItem(it) {
+  if (it.id) return nodeButton(it.id, it.label, it.share ?? null);
+  return `<li><div class="n-row" title="${escapeHtml(it.name)}"><span class="n-name">${escapeHtml(it.name)}</span>
+      <span class="n-val">${escapeHtml(it.label)}</span>${shareBar(it.share)}</div></li>`;
 }
 
 function budgetTable(b) {
@@ -1445,16 +1564,64 @@ function execText(b) {
 
 const LIST_LIMIT = 12;
 
-function listSection(title, items, key) {
+function listSection(title, items, key, { limit = LIST_LIMIT, note = "" } = {}) {
   if (!items.length) return "";
-  const shown = items.slice(0, LIST_LIMIT);
+  const shown = items.slice(0, limit);
   const rest = items.length - shown.length;
   return `<h3>${escapeHtml(title)} <span class="count">(${formatInt(items.length)})</span></h3>
-    <ul class="nlist" data-list="${key}">${shown.map((it) => nodeButton(it.id, it.label)).join("")}</ul>
+    ${note ? `<p class="hint">${note}</p>` : ""}
+    <ul class="nlist" data-list="${key}">${shown.map(listItem).join("")}</ul>
     ${rest > 0 ? `<button type="button" class="more-btn" data-more="${key}">Ver ${formatInt(rest)} más</button>` : ""}`;
 }
 
 let currentLists = {};
+
+const SHARE_LIMIT = 5; // renglones de cada desglose antes de "Ver más"
+
+/** Sección de un desglose: cada renglón con su monto, su porcentaje y una barra. */
+function shareSection(title, items, key, opts = {}) {
+  const pct = (s) => (s > 0 && s < 0.001 ? "<0.1" : pctFmt.format(s * 100));
+  currentLists[key] = items.map((it) => ({ ...it, label: `${formatMoney(it.v)} · ${pct(it.share)}%` }));
+  return listSection(title, currentLists[key], key, { limit: SHARE_LIMIT, ...opts });
+}
+
+/** Aviso de que el mapa no despliega a todos los de la lista. */
+function layerNote(count, layer) {
+  return state.layers.has(layer) && count > LAYER_LIMIT ? `En el mapa se despliegan los ${LAYER_LIMIT} con mayor gasto.` : "";
+}
+
+/** En qué y dónde gasta un ente (siempre lo ejercido), o quién gasta en un estado o una subfunción. */
+function breakdownSections(n) {
+  if (n.tipo === "subfuncion") {
+    const list = breakdown.spenders(n.id, "destina_a");
+    return shareSection("Quién gasta en esto", list, "gastan", { limit: LIST_LIMIT, note: layerNote(list.length, "funcion") });
+  }
+  if (n.tipo === "entidad_federativa") {
+    const g = n.gasto_federal_directo;
+    if (!g) return "";
+    const list = breakdown.spenders(n.id, "gasta_en");
+    return `<h3>Gasto federal directo</h3>
+      <p class="note"><b>${formatMoney(g.ejercido)}</b> ejercidos por los entes federales en el estado. Es aparte de las transferencias que recibe su gobierno.${
+        n.clave === "09" ? " Las oficinas centrales registran aquí su gasto, así que el monto mide dónde se registra, no a quién beneficia." : ""
+      }</p>${shareSection("Quién gasta aquí", list, "gastan", { note: layerNote(list.length, "estado") })}`;
+  }
+  const d = ["unidad_responsable", "ramo", "poder"].includes(n.tipo) ? breakdown.of(n) : null;
+  if (!d) return "";
+  const sum = d.added ? "Suma de sus unidades. " : "";
+  const total = n.presupuesto_total?.ejercido;
+  const off = n.tipo === "ramo" && Math.abs(total - d.total) > 1;
+  // Los ramos que solo transfieren a los estados ya llevan esa lista ("Transfiere a")
+  const own = n.tipo === "ramo" && graph.someOutEdge(n.id, (e, a) => a.tipo === "transfiere_a");
+  return [
+    `<p class="note">Desglose de lo ejercido. ${sum}${
+      off ? `Da ${formatMoney(d.total)}, distinto del total del ramo, porque una de sus entidades recibe dinero de dos ramos. ` : ""
+    }Es el mismo presupuesto visto de varias formas, no dinero adicional.</p>`,
+    shareSection("En qué se gasta", d.funcion, "funcion"),
+    own ? "" : shareSection("Dónde se gasta", d.estado, "estado"),
+    shareSection("Tipo de gasto", d.capitulo, "capitulo"),
+    d.fuente.length > 1 ? shareSection("Origen del dinero", d.fuente, "fuente") : "",
+  ].join("");
+}
 
 function pathBtn() {
   return `<button type="button" class="action-btn" data-action="pick-path" title="Encuentra cómo se conecta con otro nodo">
@@ -1529,7 +1696,7 @@ function renderDetails(node) {
   if (n.sin_presupuesto) facts.push(["Presupuesto", "Sin presupuesto asignado"]);
   if (n.fecha_version) facts.push(["Versión", escapeHtml(n.fecha_version)]);
   if (n.archivo) facts.push(["Archivo", `<code>${escapeHtml(n.archivo)}</code>`]);
-  facts.push(["Conexiones", formatInt(graph.degree(node))]);
+  facts.push(["Conexiones", formatInt(graph.filterEdges(node, (e, a) => layerOn(a.tipo)).length)]);
   parts.push(`<dl class="facts">${facts.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>`);
 
   if (n.nota) parts.push(`<p class="note">${escapeHtml(n.nota)}</p>`);
@@ -1550,10 +1717,13 @@ function renderDetails(node) {
     parts.push(listSection(`Presupuesto por ramo (${METRIC_LABELS[metric].toLowerCase()})`, rows, "porRamo"));
   }
 
+  parts.push(breakdownSections(n));
+
   // Vecinos agrupados por relación y dirección
   const groups = new Map();
   const fundamento = [];
   graph.forEachEdge(node, (edge, attrs, source, target) => {
+    if (attrs.tipo === "destina_a" || attrs.tipo === "gasta_en") return; // van en el desglose
     const dir = source === node ? "out" : "in";
     const other = dir === "out" ? target : source;
     if (attrs.tipo === "fundamento" && dir === "in") {
@@ -1583,7 +1753,7 @@ function renderDetails(node) {
 
   const order = [
     "contiene:in", "adscribe:in", "coordina:in", "administra:in", "financia:in", "transfiere_a:in",
-    "administra:out", "financia:out", "coordina:out", "adscribe:out", "contiene:out", "transfiere_a:out", "fundamento:out",
+    "administra:out", "financia:out", "coordina:out", "adscribe:out", "contiene:out", "transfiere_a:out", "fundamento:out", "agrupa:out",
   ];
   if (fundamento.length) {
     currentLists.fundamento = fundamento;
@@ -1636,7 +1806,7 @@ function setupDetailsEvents() {
     if (more) {
       const key = more.dataset.more;
       const ul = panel.querySelector(`ul[data-list="${CSS.escape(key)}"]`);
-      ul.innerHTML = currentLists[key].map((it) => nodeButton(it.id, it.label)).join("");
+      ul.innerHTML = currentLists[key].map(listItem).join("");
       more.remove();
     }
   });
@@ -1673,7 +1843,7 @@ function buildFilters(data) {
 
   const edgeCounts = {};
   for (const e of data.edges) edgeCounts[e.tipo] = (edgeCounts[e.tipo] || 0) + 1;
-  $("#filter-edges").innerHTML = Object.keys(EDGE_TYPES)
+  $("#filter-edges").innerHTML = BASE_EDGES
     .filter((t) => edgeCounts[t])
     .map((t) =>
       checkItem({ group: "edges", value: t, label: EDGE_TYPES[t].label, count: edgeCounts[t], swatch: EDGE_COLORS[t], swatchClass: "line" }),
@@ -1732,6 +1902,14 @@ function buildFilters(data) {
     frameAll({ zoomIn: true });
   });
   $("#btn-flows").addEventListener("click", () => setFlowsOnly(!state.flowsOnly));
+  for (const btn of document.querySelectorAll("[data-layer]")) {
+    btn.addEventListener("click", () => {
+      const next = new Set(state.layers);
+      if (!next.delete(btn.dataset.layer)) next.add(btn.dataset.layer);
+      if (currentView() === TABLE) setView(mode.name);
+      setLayers(next);
+    });
+  }
 }
 
 /* ------------------------------------------------------------------ *
@@ -1821,6 +1999,52 @@ function renderThreshold() {
 /* ------------------------------------------------------------------ *
  * Flujos de dinero: solo las relaciones con monto y los nodos que unen
  * ------------------------------------------------------------------ */
+/**
+ * Capas opcionales: enciende exactamente las de `names`. La vista se arma de nuevo desde los nodos
+ * iniciales y conserva la selección (o "Mostrar todo"). `keepSelection: false`: quien llama va a
+ * seleccionar otro nodo enseguida.
+ */
+function setLayers(names, { updateHash = true, keepSelection = true } = {}) {
+  const next = new Set([...names].filter((k) => LAYERS[k]));
+  const same = next.size === state.layers.size && [...next].every((k) => state.layers.has(k));
+  if (same) return;
+  if (next.size && state.flowsOnly) setFlowsOnly(false, { updateHash: false, camera: false });
+  const all = shownCount() >= state.allowed.size;
+  const selected = state.selected;
+  const path = state.path;
+  clearPath({ silent: true });
+  state.layers = next;
+  for (const [k, layer] of Object.entries(LAYERS)) {
+    for (const t of layer.edges) state.filters.edges[next.has(k) ? "add" : "delete"](t);
+  }
+  syncLayerInputs();
+  if (!renderer) return recomputeAllowed();
+  state.selected = null;
+  state.extra = new Set();
+  recomputeAllowed();
+  clearView();
+  addBaseNodes();
+  afterStructureChange({ alpha: 0.8 });
+  renderLegend();
+  if (keepSelection) {
+    if (all) showAll();
+    const ends = path && state.allowed.has(path.from) && state.allowed.has(path.to);
+    if (ends) showPath(path.from, path.to, { updateHash: false });
+    else if (selected && state.allowed.has(selected)) selectNode(selected, { updateHash: false });
+    else {
+      $("#details").hidden = true;
+      mode.whenSettled(() => frameAll({ zoomIn: true }), 1200);
+    }
+  }
+  if (updateHash) writeHash();
+}
+
+function syncLayerInputs() {
+  document.querySelectorAll("[data-layer]").forEach((b) => b.setAttribute("aria-pressed", String(state.layers.has(b.dataset.layer))));
+  $("#layers-hint").hidden = !state.layers.size;
+  $("#btn-view-all").title = `Muestra los ${formatInt(availableCount())} nodos`;
+}
+
 function setFlowsOnly(on, { updateHash = true, camera = true } = {}) {
   on = !!on;
   $("#btn-flows").setAttribute("aria-pressed", String(on));
@@ -1829,10 +2053,11 @@ function setFlowsOnly(on, { updateHash = true, camera = true } = {}) {
   clearPath({ silent: true });
   if (state.selected) selectNode(null, { updateHash: false });
   if (on) {
+    setLayers([], { updateHash: false, keepSelection: false });
     state.savedEdges = new Set(state.filters.edges);
     state.filters.edges = new Set(MONEY_EDGES);
   } else {
-    state.filters.edges = state.savedEdges || new Set(Object.keys(EDGE_TYPES));
+    state.filters.edges = state.savedEdges || new Set(BASE_EDGES);
     state.savedEdges = null;
   }
   state.flowsOnly = on;
@@ -1873,7 +2098,7 @@ function renderStats() {
   $("#sources").innerHTML = `Versión ${VERSION} · Ciclo ${escapeHtml(meta.ciclo)} · ${escapeHtml(meta.unidades)}.<br>
     Fuentes: Cuenta Pública 2025, PEF 2025, analítico de plazas APF y leyes federales.
     Datos generados el ${escapeHtml(meta.generado)}.<br>
-    <a href="${DATA_URL}" download>Descargar JSON</a> ·
+    <a href="${DOWNLOAD_URL}" download title="Datos completos y legibles (3.7 MB)">Descargar JSON</a> ·
     Hecho con <a href="https://www.sigmajs.org/" target="_blank" rel="noopener">Sigma.js</a>,
     <a href="https://graphology.github.io/" target="_blank" rel="noopener">Graphology</a> y
     <a href="https://d3js.org/d3-force" target="_blank" rel="noopener">d3-force</a>.`;
@@ -1893,7 +2118,7 @@ function buildSearchIndex() {
       name: normalize(n.nombre),
       text: normalize(`${n.nombre} ${n.clave || ""} ${n.tipo === "ramo" ? "ramo " + n.clave : ""} ${ramoTxt}`),
       clave: normalize(n.clave || ""),
-      rank: TYPE_ORDER.indexOf(n.tipo),
+      rank: [...TYPE_ORDER, ...FUNC_TYPES].indexOf(n.tipo),
       weight: b ? b.ejercido || 0 : 0,
     });
   }
@@ -1921,6 +2146,9 @@ function searchMeta(n) {
   if (n.tipo === "unidad_responsable") {
     const r = ramoId(n);
     return r ? `UR · Ramo ${raw.get(r).clave} ${shortLabel(raw.get(r).nombre, 26)}` : "Unidad responsable";
+  }
+  if (n.tipo === "funcion" || n.tipo === "subfuncion") {
+    return `${NODE_TYPE_LABELS[n.tipo]} · ${shortLabel(raw.get(parentOf(n.id)).nombre, 26)}`;
   }
   return [NODE_TYPE_LABELS[n.tipo], n.clave].filter(Boolean).join(" · ");
 }
@@ -2056,6 +2284,7 @@ function setupControls() {
     setMinPct(h.min, { updateHash: false });
     setSorted(h.orden, { updateHash: false });
     if (h.flujos !== state.flowsOnly) setFlowsOnly(h.flujos, { updateHash: false });
+    if (!h.flujos) setLayers(h.capas, { updateHash: false });
     if (h.ruta) {
       if (!state.path || state.path.from !== h.ruta[0] || state.path.to !== h.ruta[1]) showPath(h.ruta[0], h.ruta[1], { updateHash: false });
     } else {
@@ -2093,15 +2322,15 @@ async function main() {
   const loaderText = $("#loader-text");
   try {
     readTheme();
-    const resp = await fetch(DATA_URL);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const data = await loadData(DATA_URL);
     meta = data.meta;
 
     loaderText.textContent = "Construyendo el grafo…";
     state.colorBy = readHash().color === "ejecucion" ? "ejecucion" : "poder";
     buildGraph(data);
+    breakdown = createBreakdown({ raw, graph, meta });
     const h0 = readHash();
+    if (!h0.flujos) setLayers(h0.capas);
     setSizeBy(h0.tam, { updateHash: false });
     setMinPct(h0.min, { updateHash: false });
     state.sorted = h0.orden;
@@ -2113,6 +2342,7 @@ async function main() {
     renderLegend();
     table = createTableView({
       raw,
+      parentOf,
       budgetOf,
       colorOf: (id) => graph.getNodeAttribute(id, "color"),
       ramoOf: (n) => {
@@ -2126,7 +2356,7 @@ async function main() {
       },
     });
 
-    const ctx = { graph, view, raw, state, parentOf, sizeFor, magnitude: measures.magnitude, metrics: Object.keys(MEASURES) };
+    const ctx = { graph, view, raw, state, parentOf, layerOn, sizeFor, magnitude: measures.magnitude, metrics: Object.keys(MEASURES) };
     modes.radial = createRadialMode(ctx);
     modes.vinculos = createVinculosMode(ctx);
     setMode(initialMode());
@@ -2146,7 +2376,7 @@ async function main() {
     frameAll({ zoomIn: true, duration: 0 });
     loader.classList.add("done");
     // Depuración desde la consola
-    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand, downloadPng, shareLink, state, showPath, clearPath, setSizeBy, setSorted, setMinPct, setFlowsOnly };
+    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand, downloadPng, shareLink, state, showPath, clearPath, setSizeBy, setSorted, setMinPct, setFlowsOnly, setLayers, breakdown };
 
     const initial = readHash();
     if (initial.flujos) setFlowsOnly(true, { updateHash: false, camera: false });

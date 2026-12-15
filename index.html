@@ -53,7 +53,7 @@
     <div class="search" role="search">
       <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="search-input" type="search" autocomplete="off" spellcheck="false"
-             placeholder="Buscar dependencia, ramo, estado o ley…  (/)"
+             placeholder="Buscar dependencia, ramo, estado, función o ley…  (/)"
              role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list"
              aria-label="Buscar en el grafo">
       <ul id="search-results" class="search-results" role="listbox" hidden></ul>
@@ -107,6 +107,18 @@
         <button type="button" class="btn btn-toggle" id="btn-flows" aria-pressed="false" title="Solo las relaciones con dinero: transferencias a estados, financiamiento y administración de ramos. Se muestra en la vista de Vínculos.">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12M11 3l4 4-4 4M21 17H9M13 13l-4 4 4 4"/></svg>Flujos de dinero
         </button>
+      </section>
+
+      <section class="panel-section">
+        <h2>Capas</h2>
+        <p class="hint lead">Agrega al mapa el destino del gasto de cada ente.</p>
+        <button type="button" class="btn btn-toggle" data-layer="funcion" aria-pressed="false" title="Agrega las finalidades, funciones y subfunciones del gasto (salud, educación, seguridad…) y las une con los entes que gastan en ellas.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v6H4zM13 5h7v6h-7zM4 13h7v6H4zM13 13h7v6h-7z"/></svg>En qué se gasta
+        </button>
+        <button type="button" class="btn btn-toggle" data-layer="estado" aria-pressed="false" title="Agrega los 32 estados y los une con los entes federales que gastan en ellos.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0c0 5-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>Dónde se gasta
+        </button>
+        <p class="hint" id="layers-hint" hidden>Es el mismo presupuesto repartido por función y por estado, no dinero adicional. Cada nodo despliega hasta 40 conexiones de una capa, las de mayor gasto; el panel las lista todas.</p>
       </section>
 
       <section class="panel-section">
@@ -175,6 +187,7 @@
           <li><b>Haz clic</b> en un nodo para ver su detalle y desplegar sus dependencias. Un <span class="ring-sample" aria-hidden="true"></span> <b>anillo</b> alrededor de un nodo indica que tiene conexiones por mostrar.</li>
           <li><b>Clic de nuevo</b> sobre el nodo seleccionado para ocultarlas.</li>
           <li>Pasa el cursor por una <b>relación</b> para ver qué une y, si lleva dinero, cuánto. Los puntos en movimiento siguen el sentido del dinero.</li>
+          <li>En <b>Capas</b> agrega al mapa <b>en qué</b> y <b>dónde</b> se gasta. El panel de cada nodo muestra ese desglose aunque estén apagadas.</li>
           <li>En el panel de un nodo, <b>Ruta hacia…</b> encuentra cómo se conecta con otro.</li>
           <li>Cambia entre <b>Radial</b> (por niveles), <b>Vínculos</b> (por relaciones) y <b>Tabla</b> (para ordenar, comparar y descargar montos) con el selector de arriba.</li>
           <li>En <b>Color del nodo</b> elige <b>Ejecución</b> para ver qué gastó menos (naranja) o más (azul) de lo aprobado.</li>

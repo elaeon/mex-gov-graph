@@ -10,6 +10,7 @@ const LEVELS = {
   ramo: { label: "Ramos", file: "ramos" },
   entidad_federativa: { label: "Entidades federativas", file: "entidades-federativas" },
   poder: { label: "Poderes", file: "poderes" },
+  subfuncion: { label: "Funciones del gasto", file: "funciones-del-gasto" },
 };
 
 /** Filtro por ejecución (agrupa los rangos de la escala). */
@@ -22,7 +23,7 @@ const EXEC_GROUPS = {
 };
 
 /**
- * ctx: { raw, budgetOf, colorOf(id), ramoOf(n) -> nodo ramo | null, passesFilters(id), onOpen(id) }
+ * ctx: { raw, parentOf(id), budgetOf, colorOf(id), ramoOf(n) -> nodo ramo | null, passesFilters(id), onOpen(id) }
  */
 export function createTableView(ctx) {
   const root = document.getElementById("table-view");
@@ -97,6 +98,20 @@ export function createTableView(ctx) {
         text("tipoUr", "Tipo de UR", (r) => r.n.tipo_ur || SIN_CLASIFICAR),
       );
     }
+    if (isEnt) {
+      cols.push({
+        ...money("directo", "Gasto federal directo"),
+        title: "Ejercido por los entes federales en el estado, aparte de las transferencias. La Ciudad de México incluye a las oficinas centrales",
+        get: (r) => r.n.gasto_federal_directo?.ejercido ?? null,
+      });
+    }
+    if (t.level === "subfuncion") {
+      cols.push(
+        text("funcion", "Función", (r) => r.funcion),
+        text("finalidad", "Finalidad", (r) => r.finalidad),
+        text("clave", "Clave", (r) => r.n.clave),
+      );
+    }
     if (t.level === "ramo") {
       cols.push(
         text("poder", "Poder", (r) => PODER_LABELS[r.n.poder] || ""),
@@ -113,12 +128,17 @@ export function createTableView(ctx) {
       if (n.tipo !== t.level || !ctx.passesFilters(id)) continue;
       const b = ctx.budgetOf(n);
       const ramo = n.tipo === "unidad_responsable" ? ctx.ramoOf(n) : null;
+      const funcion = n.tipo === "subfuncion" ? ctx.parentOf(id) : null;
+      const finalidad = funcion && ctx.parentOf(funcion);
+      const nameOf = (x) => (x ? ctx.raw.get(x).nombre : "");
       out.push({
         id, n, b,
         name: n.tipo === "ramo" ? `${n.clave} · ${n.nombre}` : n.nombre,
         ramo: ramo ? `${ramo.clave} · ${ramo.nombre}` : "",
+        funcion: nameOf(funcion),
+        finalidad: nameOf(finalidad),
         exec: execInfo(b),
-        search: normalize(`${n.nombre} ${n.clave || ""} ${ramo ? ramo.nombre : ""}`),
+        search: normalize(`${n.nombre} ${n.clave || ""} ${ramo ? ramo.nombre : ""} ${nameOf(funcion)} ${nameOf(finalidad)}`),
       });
     }
     return out;
@@ -246,6 +266,10 @@ export function createTableView(ctx) {
               return `<td class="num">${d > 0 ? "+" : d < 0 ? "−" : ""}${mdp.format(Math.abs(d) / 1e6)}</td>`;
             }
             if (c.key === "pct") return `<td class="num">${totPct === null ? "—" : pct.format(totPct * 100) + "%"}</td>`;
+            if (c.key === "directo") {
+              const d = rows.reduce((s, r) => s + (c.get(r) || 0), 0);
+              return `<td class="num" title="${formatMoneyFull(d)}">${mdp.format(d / 1e6)}</td>`;
+            }
             if (c.key === "plazas") return `<td class="num">${formatInt(rows.reduce((s, r) => s + (r.n.plazas || 0), 0))}</td>`;
             return "<td></td>";
           })

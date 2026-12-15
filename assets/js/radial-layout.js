@@ -8,6 +8,7 @@
  *   equidistantes y los desplegados reciben justo el arco que necesita su abanico.
  * - Los nodos fuera del árbol (estados, leyes) van en un anillo exterior, en el ángulo
  *   promedio de sus vecinos visibles (baricentro), para reducir cruces.
+ * - La clasificación del gasto (`outer`) va en otro anillo, más afuera, con la misma regla.
  */
 
 const TAU = Math.PI * 2;
@@ -31,10 +32,12 @@ export const DEFAULTS = {
  * @param {string[]} opts.roots         Raíces en orden (los poderes).
  * @param {(id) => string[]} opts.childrenOf  Hijos jerárquicos ya ordenados.
  * @param {string[]} opts.satellites    Nodos fuera del árbol (anillo exterior).
+ * @param {string[]} [opts.outer]        Nodos de un segundo anillo exterior, de lo general a lo particular.
+ * @param {(id) => string|null} [opts.outerParent]  Nodo del que depende uno de ese anillo.
  * @param {(id) => string[]} opts.neighborsOf  Vecinos (para el baricentro de los satélites).
  * @param {(id) => number} opts.sizeOf  Radio máximo del nodo (en unidades del grafo).
  */
-export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf, sizeOf, params = {} }) {
+export function createRadialLayout({ roots, childrenOf, satellites, outer: outerIds = [], outerParent = () => null, neighborsOf, sizeOf, params = {} }) {
   const P = { ...DEFAULTS, ...params };
 
   // ---- Árbol completo: profundidades, hijos, padres y orden ----
@@ -89,6 +92,7 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
   const radius = base.map((b) => b * scale);
   const toAngle = (w) => w / scale;
   const satR = radius[maxDepth] + (radius[maxDepth] - (radius[maxDepth - 1] || 0)) * 0.85;
+  const outR = satR + (satR - radius[maxDepth]) * 0.75;
   const seamA = toAngle(P.seam / outer);
   const rootPadA = toAngle(P.rootPad / outer);
 
@@ -96,9 +100,10 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
    * Posiciones para lo que está visible. `isShown(id)` dice si un nodo se dibuja.
    * `compare(a, b)` (opcional) ordena a los hermanos, a los poderes y a los satélites de un mismo
    * grupo (`groupOf`); los ángulos crecen en sentido contrario a las manecillas del reloj.
+   * `spread(id)`: los satélites que no siguen a sus vecinos, sino que se reparten por todo el anillo.
    * Devuelve { pos: Map(id -> {angle, r, depth, x, y}), sectors: [{id, a0, a1}] }.
    */
-  function arrange(isShown, { compare = null, groupOf = () => "" } = {}) {
+  function arrange(isShown, { compare = null, groupOf = () => "", spread = () => false } = {}) {
     // Árbol visible: cada nodo cuelga de su ancestro visible más cercano (o de su raíz)
     const vkids = new Map();
     const rootOf = (id) => {
@@ -205,42 +210,67 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
       a += rootPadA / 2;
     }
 
-    // ---- Satélites visibles: anillo exterior por baricentro ----
-    const sat = satellites
-      .filter((id) => isShown(id))
-      .map((id) => {
-        let sx = 0, sy = 0;
-        for (const m of neighborsOf(id)) {
-          const q = pos.get(m);
-          if (!q || !isShown(m)) continue;
-          sx += Math.cos(q.angle);
-          sy += Math.sin(q.angle);
-        }
-        const want = sx || sy ? Math.atan2(sy, sx) : Math.PI / 2;
+    // ---- Anillos exteriores, por baricentro ----
+    /** Ángulo promedio de los vecinos visibles ya colocados, o null si no tiene. */
+    const barycenter = (id) => {
+      let sx = 0, sy = 0;
+      for (const m of neighborsOf(id)) {
+        const q = pos.get(m);
+        if (!q || !isShown(m)) continue;
+        sx += Math.cos(q.angle);
+        sy += Math.sin(q.angle);
+      }
+      return sx || sy ? Math.atan2(sy, sx) : null;
+    };
+    /** i-ésimo de n lugares repartidos en todo el círculo, sin contar el hueco de arriba. */
+    const evenly = (i, n) => Math.PI / 2 - seamA / 2 - ((i + 0.5) / n) * (TAU - seamA);
+
+    /** Coloca `ids` en el anillo de radio `r`, cada uno lo más cerca posible de su ángulo. */
+    const placeRing = (ids, r, depthValue, wantOf, { airy = false } = {}) => {
+      const ring = ids.map((id) => {
         // Ordenados, el ángulo se cuenta desde arriba, donde empieza y termina el recorrido
         const from = compare ? Math.PI / 2 : 0;
-        return { id, want: ((want - from + TAU) % TAU) + from, gap: Math.max(P.spacing + 4, 2 * sizeOf(id) + P.gap) / satR };
+        return { id, want: ((((wantOf(id) - from) % TAU) + TAU) % TAU) + from, gap: Math.max(P.spacing + 4, 2 * sizeOf(id) + P.gap) / r };
       });
-    sat.sort((p, q) => p.want - q.want);
-    if (compare) {
-      // Cada grupo (estados, leyes) conserva sus lugares y se reparte en ellos por orden
-      const groups = new Map();
-      sat.forEach((s, i) => {
-        const g = groupOf(s.id);
-        if (!groups.has(g)) groups.set(g, []);
-        groups.get(g).push(i);
-      });
-      for (const slots of groups.values()) {
-        const wants = slots.map((i) => sat[i].want);
-        const members = slots.map((i) => sat[i]).sort((p, q) => compare(p.id, q.id));
-        slots.forEach((i, k) => (sat[i] = { ...members[k], want: wants[k] }));
+      if (airy && ring.length) {
+        // Se ven con la cámara muy lejos: más aire entre ellos mientras haya lugar
+        const used = ring.reduce((acc, s) => acc + s.gap, 0);
+        const k = Math.min(P.ramoZoom * 1.5, Math.max(1, (0.7 * TAU) / used));
+        for (const s of ring) s.gap *= k;
       }
-    }
-    // Separar sin cambiar el orden y luego recentrar el bloque desplazado
-    const at = sat.map((s) => s.want);
-    for (let i = 1; i < sat.length; i++) at[i] = Math.max(at[i], at[i - 1] + (sat[i].gap + sat[i - 1].gap) / 2);
-    const shift = sat.reduce((acc, s, i) => acc + (s.want - at[i]), 0) / Math.max(1, sat.length);
-    sat.forEach((s, i) => pos.set(s.id, { angle: at[i] + shift, r: satR, depth: maxDepth + 1 }));
+      ring.sort((p, q) => p.want - q.want);
+      if (compare) {
+        // Cada grupo (estados, leyes) conserva sus lugares y se reparte en ellos por orden
+        const groups = new Map();
+        ring.forEach((s, i) => {
+          const g = groupOf(s.id);
+          if (!groups.has(g)) groups.set(g, []);
+          groups.get(g).push(i);
+        });
+        for (const slots of groups.values()) {
+          const wants = slots.map((i) => ring[i].want);
+          const members = slots.map((i) => ring[i]).sort((p, q) => compare(p.id, q.id));
+          slots.forEach((i, k) => (ring[i] = { ...members[k], want: wants[k] }));
+        }
+      }
+      // Separar sin cambiar el orden y luego recentrar el bloque desplazado
+      const at = ring.map((s) => s.want);
+      for (let i = 1; i < ring.length; i++) at[i] = Math.max(at[i], at[i - 1] + (ring[i].gap + ring[i - 1].gap) / 2);
+      const shift = ring.reduce((acc, s, i) => acc + (s.want - at[i]), 0) / Math.max(1, ring.length);
+      ring.forEach((s, i) => pos.set(s.id, { angle: at[i] + shift, r, depth: depthValue }));
+    };
+
+    const sats = satellites.filter((id) => isShown(id));
+    const free = sats.filter(spread);
+    const freeAt = new Map(free.map((id, i) => [id, evenly(i, free.length)]));
+    placeRing(sats, satR, maxDepth + 1, (id) => freeAt.get(id) ?? barycenter(id) ?? Math.PI / 2);
+
+    // Clasificación del gasto: junto a quien gasta en ella; si no se ve a nadie, junto a su grupo
+    const outs = outerIds.filter((id) => isShown(id));
+    const tops = outs.filter((id) => !outerParent(id));
+    const want = new Map(tops.map((id, i) => [id, evenly(i, tops.length)]));
+    for (const id of outs) if (!want.has(id)) want.set(id, barycenter(id) ?? want.get(outerParent(id)) ?? Math.PI / 2);
+    placeRing(outs, outR, maxDepth + 2, (id) => want.get(id), { airy: true });
 
     for (const p of pos.values()) {
       p.x = Math.cos(p.angle) * p.r;
@@ -253,6 +283,7 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
     depth,
     rings: radius.slice(1),
     satelliteRing: satR,
+    outerRing: outR,
     seam: { angle: Math.PI / 2, width: seamA },
     arrange,
   };

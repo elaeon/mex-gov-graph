@@ -546,3 +546,13 @@ ol.path-steps .step-rel {
 ol.path-steps .step-line { width: 3px; height: 18px; border-radius: 2px; margin: 0 6px 0 1px; flex: 0 0 3px; }
 .facts .muted { color: var(--muted); font-size: 12px; }
 
+
+/* ---------- Desglose del gasto (panel) ---------- */
+.nlist li button:has(.n-bar), .nlist .n-row { flex-wrap: wrap; row-gap: 3px; }
+.nlist .n-row { display: flex; align-items: center; gap: 8px; padding: 6px; font-size: 13px; }
+/* Nombre en su renglón; debajo, la barra y el monto */
+.nlist li button:has(.n-bar) .n-name { flex: 1 1 calc(100% - 20px); }
+.nlist .n-row .n-name { flex: 1 1 100%; }
+.nlist li:has(.n-bar) .n-val { order: 2; }
+.nlist .n-bar { order: 1; flex: 1; height: 4px; border-radius: 2px; background: var(--border); overflow: hidden; }
+.nlist .n-bar span { display: block; height: 100%; background: var(--accent); }

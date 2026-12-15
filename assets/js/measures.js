@@ -1,5 +1,5 @@
 // Medidas para el tamaño de los nodos (y para el umbral que oculta los más pequeños).
-import { formatMoney, formatInt } from "./format.js";
+import { formatMoney, formatInt, isFunc } from "./format.js";
 
 export const MONEY_METRICS = ["aprobado", "modificado", "ejercido"];
 
@@ -93,7 +93,8 @@ export function createMeasures({ raw, budgetOf }) {
     if (scales.has(key)) return scales.get(key);
     const vals = [];
     for (const n of raw.values()) {
-      if (n.tipo === "poder" || n.tipo === "ley") continue;
+      // La clasificación funcional no cuenta: cambiaría el tamaño del resto
+      if (n.tipo === "poder" || n.tipo === "ley" || isFunc(n)) continue;
       const v = magnitude(n, key);
       if (v > 0) vals.push(v);
     }
@@ -115,6 +116,9 @@ export function createMeasures({ raw, budgetOf }) {
       case "poder": return 20 + 12 * t;
       case "ramo": return 6 + 14 * k;
       case "entidad_federativa": return 5 + 8 * k;
+      case "finalidad": return 9 + 9 * k;
+      case "funcion": return 6 + 9 * k;
+      case "subfuncion": return 4.5 + 8 * k;
       default: return 3.5 + 12 * k;
     }
   }

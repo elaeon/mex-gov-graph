@@ -95,7 +95,7 @@ ARCHIVOS
 
    Nuevos:      assets/js/measures.js, assets/js/path.js,
                 assets/js/flows.js, assets/js/hit.js,
-                CAMBIOS-1.0.3.txt
+                updates/CAMBIOS-1.0.3.txt
    Modificados: index.html, assets/css/styles.css, assets/js/main.js,
                 assets/js/format.js, assets/js/radial-layout.js,
                 assets/js/mode-radial.js
