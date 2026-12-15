@@ -104,17 +104,34 @@
           <button type="button" class="btn" id="btn-view-reset">Vista inicial</button>
           <button type="button" class="btn" id="btn-view-all" title="Muestra los 1,620 nodos">Mostrar todo</button>
         </div>
+        <button type="button" class="btn btn-toggle" id="btn-flows" aria-pressed="false" title="Solo las relaciones con dinero: transferencias a estados, financiamiento y administración de ramos. Se muestra en la vista de Vínculos.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12M11 3l4 4-4 4M21 17H9M13 13l-4 4 4 4"/></svg>Flujos de dinero
+        </button>
       </section>
 
       <section class="panel-section">
         <h2>Tamaño del nodo</h2>
-        <label class="select-label" for="metric-select">Presupuesto</label>
+        <label class="select-label" for="metric-select">Medida</label>
         <select id="metric-select">
-          <option value="aprobado">Aprobado</option>
-          <option value="modificado">Modificado</option>
-          <option value="ejercido" selected>Ejercido</option>
+          <optgroup label="Presupuesto">
+            <option value="aprobado">Aprobado</option>
+            <option value="modificado">Modificado</option>
+            <option value="ejercido" selected>Ejercido</option>
+            <option value="ampliacion">Ampliación o reducción</option>
+          </optgroup>
+          <optgroup label="Personal">
+            <option value="plazas">Plazas</option>
+            <option value="porPlaza">Gasto ejercido por plaza</option>
+          </optgroup>
         </select>
-        <p class="hint">Escala logarítmica. Las leyes tienen tamaño fijo.</p>
+        <p class="hint" id="size-hint">Escala logarítmica. Las leyes tienen tamaño fijo.</p>
+        <button type="button" class="btn btn-toggle" id="btn-sort" aria-pressed="false" title="Acomoda los nodos de menor a mayor, en el sentido de las manecillas del reloj, según la medida elegida. Se muestra en la vista Radial.">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M18 2v4.5h-4.5"/></svg>Ordenar por tamaño
+        </button>
+        <p class="hint" id="sort-hint" hidden>De menor a mayor en el sentido de las manecillas del reloj, dentro de cada poder, ramo y unidad.</p>
+        <label class="select-label range-label" for="min-range">Ocultar los más pequeños</label>
+        <input type="range" id="min-range" min="0" max="95" step="5" value="0">
+        <p class="hint" id="min-out" aria-live="polite">Se muestran todos los nodos.</p>
       </section>
 
       <section class="panel-section">
@@ -154,9 +171,11 @@
       <section class="panel-section help">
         <h2>Cómo usar</h2>
         <ul>
-          <li><b>Pasa el cursor</b> sobre un nodo para ver un recuadro con su nombre y monto, y resaltar sus conexiones.</li>
+          <li><b>Pasa el cursor</b> sobre un nodo, o cerca de él si es pequeño, para ver un recuadro con su nombre y monto, y resaltar sus conexiones.</li>
           <li><b>Haz clic</b> en un nodo para ver su detalle y desplegar sus dependencias. Un <span class="ring-sample" aria-hidden="true"></span> <b>anillo</b> alrededor de un nodo indica que tiene conexiones por mostrar.</li>
           <li><b>Clic de nuevo</b> sobre el nodo seleccionado para ocultarlas.</li>
+          <li>Pasa el cursor por una <b>relación</b> para ver qué une y, si lleva dinero, cuánto. Los puntos en movimiento siguen el sentido del dinero.</li>
+          <li>En el panel de un nodo, <b>Ruta hacia…</b> encuentra cómo se conecta con otro.</li>
           <li>Cambia entre <b>Radial</b> (por niveles), <b>Vínculos</b> (por relaciones) y <b>Tabla</b> (para ordenar, comparar y descargar montos) con el selector de arriba.</li>
           <li>En <b>Color del nodo</b> elige <b>Ejecución</b> para ver qué gastó menos (naranja) o más (azul) de lo aprobado.</li>
           <li><b>Arrastra</b> un nodo para moverlo; rueda o pellizco para acercar.</li>
@@ -182,6 +201,10 @@
           </button>
         </div>
         <div id="view-status" class="view-status" aria-live="polite"></div>
+        <div id="path-banner" class="path-banner" role="status" hidden>
+          <span>Ruta desde <b class="pb-from"></b>: elige el destino con un clic o con el buscador.</span>
+          <button type="button" class="link-btn" id="btn-cancel-path">Cancelar</button>
+        </div>
       </div>
 
       <div class="controls" role="toolbar" aria-label="Controles de vista">
