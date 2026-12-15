@@ -1,0 +1,84 @@
+GRAFO DEL GOBIERNO DE MÉXICO 2025
+Versión 1.1.0 - Resumen de cambios
+==================================================================
+
+NUEVO
+
+1. Datos: en qué y dónde se gasta
+   - Se integra el grafo extendido. Todo lo anterior sigue igual y se
+     agregan 120 nodos de clasificación del gasto (4 finalidades, 28
+     funciones y 88 subfunciones) y 6,129 relaciones: las que unen esa
+     clasificación, las de cada ente con las subfunciones en las que
+     gasta y las de cada ente con los estados donde gasta.
+   - Esos montos son un desglose del mismo presupuesto, no dinero
+     adicional. Así se indica en el panel y en las capas.
+
+2. Capas opcionales
+   - Sección "Capas" en la barra lateral, con dos botones que se pueden
+     combinar. Al abrir están apagadas y el mapa es el de siempre.
+   - "En qué se gasta": agrega las finalidades. Se despliegan en
+     funciones, subfunciones y los entes que gastan en ellas. En Radial
+     ocupan un anillo exterior propio.
+   - "Dónde se gasta": agrega los 32 estados, repartidos alrededor del
+     mapa, y los une con los entes federales que gastan en ellos.
+   - Cada nodo despliega hasta 40 conexiones de una capa, las de mayor
+     gasto (en la Ciudad de México gastan más de mil entes). El panel
+     las lista todas.
+   - Buscar una función, abrirla desde el panel o desde un enlace
+     enciende su capa. "Flujos de dinero" las apaga.
+   - La ruta entre dos nodos solo usa las capas encendidas, y cuentan
+     triple, para preferir la jerarquía y el dinero.
+   - Se guardan en el enlace (&capas=funcion,estado). La imagen PNG las
+     menciona.
+
+3. Desglose del gasto en el panel
+   - Siempre visible, aunque las capas estén apagadas, con monto,
+     porcentaje y barra: en qué se gasta, dónde, tipo de gasto
+     (servicios personales, inversión pública…) y origen del dinero
+     (recursos fiscales, ingresos propios…).
+   - En ramos y poderes es la suma de sus unidades.
+   - Los estados muestran el gasto federal directo, aparte de las
+     transferencias, y quién gasta ahí. La Ciudad de México aclara que
+     las oficinas centrales registran en ella su gasto.
+
+4. Tabla
+   - Nivel "Funciones del gasto", con las 88 subfunciones, su función y
+     su finalidad.
+   - Columna "Gasto federal directo" en las entidades federativas.
+
+AJUSTES
+
+   - La página descarga los datos en un JSON compacto: 182 KB con la
+     compresión de GitHub Pages, en vez de los 444 KB del extendido sin
+     compactar (la 1.0.3 descargaba 127 KB). No se pierde ningún dato.
+   - "Descargar JSON" entrega el archivo completo y legible (3.7 MB),
+     que solo se baja con ese clic.
+   - Hacer clic en un nodo después de "Mostrar todo" congelaba la página
+     varios segundos. Ahora los cambios se aplican en un solo paso y
+     tarda unas décimas.
+   - La cámara se puede alejar más, para que el radial completo quepa en
+     un teléfono.
+
+ACTUALIZAR LOS DATOS
+
+   Si cambia graph/mexico_government_graph_extendido_2025.json hay que
+   regenerar el compacto, que es el que lee la página:
+
+      python3 scripts/compactar.py
+
+   El script compara el resultado con el original y no escribe nada si
+   hay alguna diferencia.
+
+ARCHIVOS
+
+   Nuevos:      assets/js/data.js, assets/js/breakdown.js,
+                scripts/compactar.py,
+                graph/mexico_government_graph_extendido_2025.json,
+                graph/mexico_government_graph_extendido_2025.compacto.json,
+                updates/CAMBIOS-1.1.0.txt
+   Modificados: index.html, assets/css/styles.css, assets/js/main.js,
+                assets/js/format.js, assets/js/colors.js,
+                assets/js/measures.js, assets/js/radial-layout.js,
+                assets/js/mode-radial.js, assets/js/mode-vinculos.js,
+                assets/js/table-view.js
+   Movidos:     los resúmenes de versiones anteriores, a updates/

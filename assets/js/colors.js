@@ -10,6 +10,9 @@ export const PODER_COLORS = {
 export const TYPE_COLORS = {
   entidad_federativa: "#e11d74",
   ley: "#7c8aa0",
+  finalidad: "#865727",
+  funcion: "#865727",
+  subfuncion: "#865727",
 };
 
 export const EDGE_COLORS = {
@@ -20,6 +23,9 @@ export const EDGE_COLORS = {
   financia: "#22c55e",
   transfiere_a: "#e11d74",
   fundamento: "#a78bfa",
+  agrupa: "#8291a8",
+  destina_a: "#a9713a",
+  gasta_en: "#0f9488",
 };
 
 /** Valores leídos de las variables CSS (cambian con el modo claro/oscuro). */

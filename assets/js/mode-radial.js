@@ -6,12 +6,13 @@
  */
 import { createRadialLayout } from "./radial-layout.js";
 import { PODER_COLORS, theme, mix } from "./colors.js";
+import { FUNC_TYPES, isFunc } from "./format.js";
 
 const RING_NAMES = ["Ramos", "Unidades · nivel 1", "Unidades · nivel 2", "Unidades · nivel 3", "Unidades · nivel 4"];
 const TWEEN_MS = 480;
 const READABLE_RATIO = 1.4; // más allá, los nodos de un mismo anillo quedan muy juntos
 
-export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, magnitude, metrics }) {
+export function createRadialMode({ graph, view, raw, state, parentOf, layerOn, sizeFor, magnitude, metrics }) {
   let engine = null; // layout del árbol completo (radios, profundidades)
   let full = null; // arreglo con todo visible (respaldo para nodos ocultos)
   let current = null; // arreglo de lo visible
@@ -42,11 +43,26 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
     });
     // Por tipo, para que estados y leyes no se intercalen cuando comparten ángulo
     satellites.sort((a, b) => collator.compare(raw.get(a).tipo, raw.get(b).tipo));
+    const outer = graph
+      .filterNodes((id) => isFunc(raw.get(id)))
+      .sort((a, b) => {
+        const na = raw.get(a), nb = raw.get(b);
+        return FUNC_TYPES.indexOf(na.tipo) - FUNC_TYPES.indexOf(nb.tipo) || collator.compare(na.clave, nb.clave);
+      });
     engine = createRadialLayout({
       roots,
       childrenOf,
       satellites,
-      neighborsOf: (id) => graph.neighbors(id),
+      outer,
+      outerParent: parentOf,
+      // Solo las relaciones que se dibujan: las de una capa apagada no mueven a nadie
+      neighborsOf: (id) => {
+        const out = new Set();
+        graph.forEachEdge(id, (edge, attrs, s, t) => {
+          if (layerOn(attrs.tipo)) out.add(s === id ? t : s);
+        });
+        return out;
+      },
       // Tamaño máximo entre métricas: el layout no cambia al cambiar la métrica
       sizeOf: (id) => Math.max(...metrics.map((m) => sizeFor(raw.get(id), m))),
     });
@@ -70,7 +86,10 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
   /** Reparte los ángulos según lo visible. */
   function relayout() {
     if (!engine) build();
-    current = engine.arrange(isShown, state.sorted ? { compare: bySize, groupOf: (id) => raw.get(id).tipo } : {});
+    // Con la capa "Dónde se gasta" los estados rodean el mapa, en vez de amontonarse junto a los
+    // ramos que les transfieren
+    const spread = (id) => state.layers.has("estado") && raw.get(id).tipo === "entidad_federativa";
+    current = engine.arrange(isShown, state.sorted ? { compare: bySize, groupOf: (id) => raw.get(id).tipo, spread } : { spread });
   }
 
   function posOf(id) {
@@ -116,7 +135,7 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
     minRatio: 0.85,
     get layout() {
       if (!engine) return null;
-      return { depth: engine.depth, rings: engine.rings, satelliteRing: engine.satelliteRing, seam: engine.seam, sectors: current.sectors };
+      return { depth: engine.depth, rings: engine.rings, satelliteRing: engine.satelliteRing, outerRing: engine.outerRing, seam: engine.seam, sectors: current.sectors };
     },
 
     /** Lleva los nodos visibles a su lugar en los anillos (con transición si vienen de otra vista). */
@@ -178,10 +197,13 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
       const shown = (id) => id && view.hasNode(id) && state.allowed.has(id);
       const tipo = raw.get(node).tipo;
       const neighbors = view.neighbors(node).filter(shown);
-      if (tipo === "entidad_federativa" || tipo === "ley" || tipo === "poder") {
+      if (tipo === "entidad_federativa" || tipo === "ley" || tipo === "poder" || isFunc(raw.get(node))) {
         return { must: [node, ...neighbors.filter((m) => tipo !== "poder" || raw.get(m).tipo === "ramo")], may: [] };
       }
       const kids = neighbors.filter((m) => parentOf(m) === node);
+      // Con una capa encendida, lo que se busca es en qué o dónde gasta: eso se encuadra
+      const spend = neighbors.filter((m) => isFunc(raw.get(m)) || (state.layers.has("estado") && raw.get(m).tipo === "entidad_federativa"));
+      if (spend.length) return { must: [node, ...spend], may: kids };
       const deeper = [...added, ...state.extra].filter((m) => shown(m) && parentOf(m) && raw.get(m).tipo === "unidad_responsable");
       const tree = [...new Set([...kids, ...deeper])];
       const others = neighbors.filter((m) => !tree.includes(m));
@@ -246,6 +268,10 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
       ctx.strokeStyle = theme.border;
       const rings = [...layout.rings, layout.satelliteRing];
       const names = [...RING_NAMES.slice(0, layout.rings.length), "Estados y leyes"];
+      if (state.layers.has("funcion")) {
+        rings.push(layout.outerRing);
+        names.push("Funciones del gasto");
+      }
       for (const r of rings) {
         ctx.beginPath();
         ctx.arc(c.x, c.y, r * k, 0, Math.PI * 2);

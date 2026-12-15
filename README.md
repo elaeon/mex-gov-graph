@@ -4,6 +4,8 @@ Visualización interactiva del Gobierno Federal de México: poderes, ramos, unid
 
 **Sitio:** https://elaeon.github.io/mex-gov-graph/
 
+![Red de vínculos del Gobierno de México con todos sus nodos desplegados, coloreados según la ejecución del presupuesto 2025](assets/img/og-preview.png)
+
 ## Cómo se navega
 
 La vista empieza **solo con los niveles más altos**: los 4 poderes y sus 50 ramos. Al **hacer clic** en un nodo se despliega el siguiente nivel: sus unidades responsables, las transferencias a estados y su fundamento legal. Un **segundo clic** sobre el nodo seleccionado los vuelve a ocultar. Solo hay una selección desplegada a la vez: al seleccionar otro nodo se pliega lo anterior, salvo la ruta que lleva al nuevo (sus ancestros y los nodos que lo mostraron) y lo desplegado debajo de él. Al seleccionar un nodo se atenúan solo sus ramas hermanas: su cadena de ancestros y todos sus descendientes visibles conservan el color. Cuando un ramo tiene una sola unidad principal (su "Secretaría"), esa unidad también se despliega automáticamente.

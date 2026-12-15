@@ -57,6 +57,9 @@ export const NODE_TYPE_LABELS = {
   unidad_responsable: "Unidad responsable",
   entidad_federativa: "Entidad federativa",
   ley: "Ley",
+  finalidad: "Finalidad del gasto",
+  funcion: "Función del gasto",
+  subfuncion: "Subfunción del gasto",
 };
 
 export const NODE_TYPE_PLURAL = {
@@ -65,7 +68,14 @@ export const NODE_TYPE_PLURAL = {
   unidad_responsable: "Unidades responsables",
   entidad_federativa: "Entidades federativas",
   ley: "Leyes",
+  finalidad: "Finalidades del gasto",
+  funcion: "Funciones del gasto",
+  subfuncion: "Subfunciones del gasto",
 };
+
+/** Clasificación funcional: en qué se gasta, de lo general a lo particular. */
+export const FUNC_TYPES = ["finalidad", "funcion", "subfuncion"];
+export const isFunc = (n) => FUNC_TYPES.includes(n.tipo);
 
 export const PODER_LABELS = {
   legislativo: "Legislativo",
@@ -93,7 +103,22 @@ export const EDGE_TYPES = {
   financia: { label: "Financia", out: "Financia a", in: "Financiado por" },
   transfiere_a: { label: "Transferencias a estados", out: "Transfiere a", in: "Recibe recursos de" },
   fundamento: { label: "Fundamento legal", out: "Es fundamento de", in: "Fundamento legal" },
+  agrupa: { label: "Clasificación del gasto", out: "Se divide en", in: "Es parte de" },
+  destina_a: { label: "En qué se gasta", out: "En qué se gasta", in: "Quién gasta en esto" },
+  gasta_en: { label: "Dónde se gasta", out: "Dónde se gasta", in: "Quién gasta aquí" },
 };
+
+/**
+ * Capas opcionales: desglosan el presupuesto de cada ente (no son dinero adicional). Están apagadas
+ * al abrir y no aparecen entre los filtros de relaciones.
+ */
+export const LAYERS = {
+  funcion: { label: "En qué se gasta", edges: ["agrupa", "destina_a"] },
+  estado: { label: "Dónde se gasta", edges: ["gasta_en"] },
+};
+/** Capa a la que pertenece un tipo de relación (undefined: es del grafo de siempre). */
+export const LAYER_OF = Object.fromEntries(Object.entries(LAYERS).flatMap(([k, l]) => l.edges.map((t) => [t, k])));
+export const BASE_EDGES = Object.keys(EDGE_TYPES).filter((t) => !LAYER_OF[t]);
 
 /** Cómo se lee cada relación como paso de una ruta ("Salud → pertenece a → Poder Ejecutivo"). */
 export const EDGE_STEP = {
@@ -104,6 +129,9 @@ export const EDGE_STEP = {
   financia: { out: "financia a", in: "recibe financiamiento de" },
   transfiere_a: { out: "transfiere recursos a", in: "recibe recursos de" },
   fundamento: { out: "es fundamento legal de", in: "tiene como fundamento" },
+  agrupa: { out: "incluye", in: "es parte de" },
+  destina_a: { out: "gasta en", in: "recibe gasto de" },
+  gasta_en: { out: "gasta en", in: "recibe gasto de" },
 };
 
 export const BUDGET_FIELDS = [

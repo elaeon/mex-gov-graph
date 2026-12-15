@@ -5,6 +5,7 @@
 import { forceSimulation, forceLink, forceManyBody, forceCollide, forceX, forceY } from "d3-force";
 
 const ANCHORS = { ejecutivo: [0, 0], legislativo: [-520, -420], judicial: [520, -420], autonomo: [0, 520] };
+const LAYER_RADIUS = 700;
 
 export function createVinculosMode({ graph, view, raw, state }) {
   const simNodes = new Map(); // id -> nodo de la simulación
@@ -18,6 +19,8 @@ export function createVinculosMode({ graph, view, raw, state }) {
     else if (l.tipo === "contiene" || l.tipo === "adscribe" || l.tipo === "coordina") d = 30 + Math.sqrt(s.deg) * 14;
     else if (l.tipo === "transfiere_a") d = 110;
     else if (l.tipo === "fundamento") d = 80;
+    else if (l.tipo === "agrupa") d = 40 + Math.sqrt(s.deg) * 14;
+    else if (l.tipo === "destina_a" || l.tipo === "gasta_en") d = 150;
     else d = 140;
     return d + s.r + t.r;
   }
@@ -117,6 +120,11 @@ export function createVinculosMode({ graph, view, raw, state }) {
       let y = (Math.random() - 0.5) * 40;
       if (n.tipo === "poder" && ANCHORS[n.poder]) {
         [x, y] = ANCHORS[n.poder];
+      } else if (!near && total > 1) {
+        // Nodos iniciales de una capa (estados, finalidades): alrededor de todo
+        const ang = (index / total) * Math.PI * 2 + (n.tipo === "finalidad" ? Math.PI / 4 : 0);
+        x = Math.cos(ang) * LAYER_RADIUS;
+        y = Math.sin(ang) * LAYER_RADIUS;
       } else if (near && simNodes.has(near)) {
         const p = simNodes.get(near);
         let base = Math.random() * Math.PI * 2;
