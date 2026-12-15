@@ -11,7 +11,7 @@ const RING_NAMES = ["Ramos", "Unidades · nivel 1", "Unidades · nivel 2", "Unid
 const TWEEN_MS = 480;
 const READABLE_RATIO = 1.4; // más allá, los nodos de un mismo anillo quedan muy juntos
 
-export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, metrics }) {
+export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, magnitude, metrics }) {
   let engine = null; // layout del árbol completo (radios, profundidades)
   let full = null; // arreglo con todo visible (respaldo para nodos ocultos)
   let current = null; // arreglo de lo visible
@@ -60,10 +60,17 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
 
   const isShown = (id) => view.hasNode(id) && state.allowed.has(id);
 
+  // "Ordenar por tamaño": de menor a mayor en el sentido de las manecillas del reloj. Los ángulos
+  // crecen al revés, así que el mayor va primero. Las leyes no tienen valor: quedan por nombre.
+  const bySize = (a, b) => {
+    const na = raw.get(a), nb = raw.get(b);
+    return magnitude(nb, state.sizeBy) - magnitude(na, state.sizeBy) || collator.compare(nb.nombre, na.nombre);
+  };
+
   /** Reparte los ángulos según lo visible. */
   function relayout() {
     if (!engine) build();
-    current = engine.arrange(isShown);
+    current = engine.arrange(isShown, state.sorted ? { compare: bySize, groupOf: (id) => raw.get(id).tipo } : {});
   }
 
   function posOf(id) {
@@ -196,7 +203,17 @@ export function createRadialMode({ graph, view, raw, state, parentOf, sizeFor, m
 
     dragEnd() {},
 
-    onMetric() {},
+    /** Con los nodos ordenados por tamaño, otra medida es otro orden. */
+    onMetric() {
+      if (state.sorted) this.onSort();
+    },
+
+    /** Cambió el orden: los nodos arrastrados también vuelven a su lugar. */
+    onSort() {
+      moved.clear();
+      relayout();
+      moveAll();
+    },
 
     /** Fondo: sectores por poder y anillos punteados con su nombre en el hueco superior. */
     drawBackdrop(ctx, renderer, fontFamily) {

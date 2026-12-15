@@ -269,16 +269,16 @@ table.budget tr + tr { border-top: 1px solid var(--border); }
 
 .note { font-size: 12px; color: var(--muted); background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
 
-ul.nlist { list-style: none; margin: 0; padding: 0; }
-ul.nlist li button {
+.nlist { list-style: none; margin: 0; padding: 0; }
+.nlist li button {
   display: flex; align-items: center; gap: 8px; width: 100%;
   padding: 6px 6px; margin: 0 -6px; width: calc(100% + 12px);
   border: 0; border-radius: 6px; background: none; cursor: pointer; text-align: left;
 }
-ul.nlist li button:hover { background: var(--surface-2); }
-ul.nlist .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 9px; }
-ul.nlist .n-name { flex: 1; min-width: 0; }
-ul.nlist .n-val { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nlist li button:hover { background: var(--surface-2); }
+.nlist .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 9px; }
+.nlist .n-name { flex: 1; min-width: 0; }
+.nlist .n-val { font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .more-btn { margin-top: 4px; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 4px 0; font-size: 13px; }
 
 .noscript { padding: 20px; }
@@ -506,3 +506,43 @@ body[data-embed] .embed-link:hover { border-color: var(--accent); }
 @media (max-width: 480px) {
   .brand { display: none; }
 }
+
+/* ---------- 1.0.3: flujos, rutas, medidas y umbral ---------- */
+.btn-toggle {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  width: 100%; margin-top: 8px;
+}
+.btn-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.btn-toggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { .btn-toggle[aria-pressed="true"] { color: #0b1220; } }
+
+.range-label { margin-top: 12px; }
+#min-range { width: 100%; accent-color: var(--accent); margin: 2px 0 0; }
+#min-out b { color: var(--text); font-weight: 600; }
+
+.tooltip .t-kind { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; margin-bottom: 2px; }
+.tooltip .t-line { width: 14px; height: 3px; border-radius: 2px; flex: 0 0 14px; }
+.tooltip .t-rel { color: var(--muted); font-size: 12px; font-style: italic; margin: 1px 0; }
+
+.path-banner {
+  pointer-events: auto;
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  max-width: min(520px, calc(100vw - 40px));
+  padding: 8px 12px;
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 9px;
+  box-shadow: var(--shadow); font-size: 13px;
+}
+.path-banner[hidden] { display: none; }
+
+.action-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+.action-row .action-btn { margin: 0; }
+.d-kicker .k-icon { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.path-sum { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+ol.path-steps { margin-top: 10px; list-style: none; padding: 0; }
+ol.path-steps .step-rel {
+  display: flex; align-items: center; gap: 8px;
+  padding: 2px 0 2px 2px; font-size: 12px; color: var(--muted); font-style: italic;
+}
+ol.path-steps .step-line { width: 3px; height: 18px; border-radius: 2px; margin: 0 6px 0 1px; flex: 0 0 3px; }
+.facts .muted { color: var(--muted); font-size: 12px; }
+

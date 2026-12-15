@@ -12,6 +12,7 @@ import {
   TIPO_RAMO_LABELS,
   SIN_CLASIFICAR,
   EDGE_TYPES,
+  EDGE_STEP,
   BUDGET_FIELDS,
   METRIC_LABELS,
 } from "./format.js";
@@ -33,9 +34,13 @@ import {
 import { createRadialMode } from "./mode-radial.js";
 import { createVinculosMode } from "./mode-vinculos.js";
 import { createTableView } from "./table-view.js";
-import { setupShare, exportPng } from "./share.js";
+import { setupShare, exportPng, toast } from "./share.js";
+import { MEASURES, MONEY_METRICS, createMeasures } from "./measures.js";
+import { shortestPath } from "./path.js";
+import { createFlowLayer } from "./flows.js";
+import { createHitTest } from "./hit.js";
 
-const VERSION = "1.0.2";
+const VERSION = "1.0.3";
 const DATA_URL = "graph/mexico_government_graph_2025.json";
 // Modo para insertar en otra página (<iframe>): sin barras, solo el grafo
 const EMBED = /(?:^#|&)embed=1(?:&|$)/.test(location.hash);
@@ -45,6 +50,15 @@ const PODER_ORDER = ["ejecutivo", "legislativo", "judicial", "autonomo"];
 /* Tipos de visualización. Cada modo decide dónde van los nodos; el resto (datos, despliegue,
  * filtros, panel, búsqueda, cámara) es común. */
 const DEFAULT_MODE = "radial";
+// Relaciones que llevan dinero (se animan con partículas y forman la vista "Flujos de dinero")
+const MONEY_EDGES = ["administra", "financia", "transfiere_a"];
+// Tipos a los que se aplica el umbral de tamaño (los poderes y las leyes siempre se ven)
+const THRESHOLD_TYPES = new Set(["ramo", "unidad_responsable", "entidad_federativa"]);
+// En las rutas, las relaciones de fundamento legal cuentan doble: se prefieren la jerarquía y el dinero
+const PATH_WEIGHT = { fundamento: 2 };
+const HOVER_RADIUS = 7; // px mínimos del nodo bajo el cursor, para ver cuál se tomó
+const HOVER_EDGE = 2; // px mínimos de las relaciones del nodo bajo el cursor
+const PATH = "__path"; // "revelador" de los nodos que se muestran por una ruta
 const TABLE = "tabla"; // la tabla no es un modo del grafo: se abre encima y conserva el modo de abajo
 const MODE_HINTS = {
   radial: "Cada <b>anillo</b> es un nivel de la jerarquía y cada <b>sector</b> de color, un poder. Los nodos se reparten de forma uniforme en su anillo.",
@@ -65,6 +79,9 @@ let mode = null; // modo de visualización activo
 const modes = {};
 let table = null; // vista de tabla
 let share = null; // menú "Compartir"
+let measures = null; // valores de cada medida de tamaño por nodo
+let flows = null; // capa de partículas de los flujos de dinero
+const FLOW_NODES = new Set(); // nodos con alguna relación de dinero
 
 const state = {
   hovered: null,
@@ -72,7 +89,18 @@ const state = {
   focus: null,
   focusSet: new Set(),
   cascade: new Set(), // ancestros + descendientes visibles del foco (no se atenúan)
-  metric: "ejercido",
+  metric: "ejercido", // monto que se muestra en recuadros, panel y grosor de aristas
+  sizeBy: "ejercido", // medida del tamaño de los nodos (ver measures.js)
+  sorted: false, // radial: nodos de menor a mayor en el sentido de las manecillas del reloj
+  minPct: 0, // umbral: porcentaje de nodos más pequeños que se ocultan
+  minValue: null,
+  minPass: null, // Set de nodos que pasan el umbral (y sus ancestros), o null sin umbral
+  forced: new Set(), // nodos que se pidieron explícitamente (búsqueda, enlace): ignoran umbral y flujos
+  flowsOnly: false, // vista "Flujos de dinero"
+  savedEdges: null, // relaciones activas antes de entrar a "Flujos de dinero"
+  path: null, // { from, to, nodes, edges, nodeSet, edgeSet }
+  picking: null, // origen de una ruta mientras se elige el destino
+  hoveredEdge: null,
   colorBy: "poder", // "poder" | "ejecucion"
   allowed: new Set(), // nodos permitidos por los filtros
   expanded: new Set(), // nodos desplegados
@@ -98,18 +126,8 @@ function budgetOf(n) {
   return n.presupuesto_total || n.presupuesto || n.transferencias_recibidas || null;
 }
 
-function sizeFor(n, metric) {
-  if (n.tipo === "ley") return 5;
-  const b = budgetOf(n);
-  const v = b ? b[metric] || 0 : 0;
-  const t = v > 0 ? Math.min(1, Math.max(0, (Math.log10(v) - 6) / 7)) : 0; // 1e6 .. 1e13
-  const k = Math.pow(t, 1.5);
-  switch (n.tipo) {
-    case "poder": return 20 + 12 * t;
-    case "ramo": return 6 + 14 * k;
-    case "entidad_federativa": return 5 + 8 * k;
-    default: return 3.5 + 12 * k;
-  }
+function sizeFor(n, key) {
+  return measures.sizeFor(n, key);
 }
 
 function edgeSize(e, metric) {
@@ -151,11 +169,12 @@ function isBase(id) {
 }
 
 function buildGraph(data) {
+  for (const n of data.nodes) raw.set(n.id, n);
+  measures = createMeasures({ raw, budgetOf });
   for (const n of data.nodes) {
-    raw.set(n.id, n);
     graph.addNode(n.id, {
       label: shortLabel(displayName(n), 48),
-      size: sizeFor(n, state.metric),
+      size: sizeFor(n, state.sizeBy),
       color: colorOf(n),
       tipo: n.tipo,
       // Solo los poderes llevan su nombre siempre; el resto, al pasar el cursor o al seleccionarlo
@@ -170,6 +189,10 @@ function buildGraph(data) {
       size: edgeSize(e, state.metric),
       color: edgeBaseColor(e.tipo),
     });
+    if (MONEY_EDGES.includes(e.tipo)) {
+      FLOW_NODES.add(e.source);
+      FLOW_NODES.add(e.target);
+    }
   }
   for (const n of data.nodes) {
     const k = tipoUrKey(n);
@@ -195,11 +218,49 @@ function isNodeAllowed(id, { ignoreTipo = false } = {}) {
   if (n.poder && PODER_COLORS[n.poder] && !f.poder.has(n.poder)) return false;
   const k = tipoUrKey(n);
   if (k && !f.tipoUr.has(k)) return false;
+  if (!state.forced.has(id)) {
+    if (state.flowsOnly && !FLOW_NODES.has(id)) return false;
+    if (state.minPass && THRESHOLD_TYPES.has(n.tipo) && !state.minPass.has(id)) return false;
+  }
   return true;
 }
 
 function recomputeAllowed() {
   state.allowed = new Set(graph.filterNodes((n) => isNodeAllowed(n)));
+}
+
+/**
+ * Umbral de tamaño: oculta el `minPct`% de ramos, unidades y estados con menor valor de la medida
+ * activa. Se conservan los ancestros de lo que pasa, para poder llegar a ello desplegando.
+ */
+function computeThreshold() {
+  state.minPass = null;
+  state.minValue = null;
+  if (!state.minPct) return;
+  const items = [];
+  for (const n of raw.values()) if (THRESHOLD_TYPES.has(n.tipo)) items.push([n.id, measures.magnitude(n, state.sizeBy)]);
+  const vals = items.map((x) => x[1]).sort((a, b) => a - b);
+  const thr = vals[Math.min(vals.length - 1, Math.floor((vals.length * state.minPct) / 100))];
+  const pass = new Set();
+  for (const [id, v] of items) {
+    if (v <= 0 || v < thr) continue;
+    for (let p = id; p && !pass.has(p); p = parentOf(p)) pass.add(p);
+  }
+  state.minValue = thr;
+  state.minPass = pass;
+}
+
+/** Tras cambiar filtros, umbral o la vista de flujos. */
+function applyFilters() {
+  recomputeAllowed();
+  if (state.selected && !state.allowed.has(state.selected)) selectNode(null);
+  if (state.path && state.path.nodes.some((id) => !state.allowed.has(id))) clearPath();
+  updateCounts();
+  computeFocus();
+  mode.onFilter?.();
+  renderer.refresh();
+  if (state.selected) renderDetails(state.selected);
+  table.refresh();
 }
 
 /* ------------------------------------------------------------------ *
@@ -362,7 +423,16 @@ function updateCounts() {
     },
     // sin "hints": obliga a sigma a reindexar (puede haber nodos recién agregados)
   );
-  $("#view-status").textContent = `Mostrando ${formatInt(view.order)} de ${formatInt(graph.order)} nodos`;
+  $("#view-status").textContent = `Mostrando ${formatInt(shownCount())} de ${formatInt(graph.order)} nodos${state.flowsOnly ? " · flujos de dinero" : ""}`;
+}
+
+/** Nodos de la vista que los filtros (umbral incluido) dejan ver. */
+function shownCount() {
+  let c = 0;
+  view.forEachNode((id) => {
+    if (state.allowed.has(id)) c++;
+  });
+  return c;
 }
 
 /** Tras agregar o quitar nodos. `opts` son pistas para el modo (p. ej. energía de la simulación). */
@@ -370,6 +440,8 @@ function afterStructureChange(opts = {}) {
   updateCounts();
   computeFocus();
   mode.update(opts);
+  // Cambió el foco: todos los nodos y relaciones deben recalcular si van atenuados
+  renderer?.refresh();
 }
 
 /* ------------------------------------------------------------------ *
@@ -400,9 +472,12 @@ function cascadeOf(node) {
   return set;
 }
 
+/**
+ * El foco (lo que atenúa al resto) es solo el nodo seleccionado con clic. Pasar el cursor no atenúa:
+ * al recorrer varios nodos, toda la pantalla parpadearía.
+ */
 function computeFocus() {
-  const focus = state.hovered || state.selected;
-  state.focus = focus && isShown(focus) ? focus : null;
+  state.focus = state.selected && isShown(state.selected) ? state.selected : null;
   state.focusSet = new Set();
   state.cascade = new Set();
   if (!state.focus) return;
@@ -415,9 +490,7 @@ function computeFocus() {
       if (isShown(other)) state.focusSet.add(other);
     });
   addNeighbors(state.focus);
-  if (state.focus === state.selected) {
-    for (const id of state.extra) if (isShown(id)) state.focusSet.add(id);
-  }
+  for (const id of state.extra) if (isShown(id)) state.focusSet.add(id);
 }
 
 function nodeReducer(node, data) {
@@ -427,11 +500,7 @@ function nodeReducer(node, data) {
     return res;
   }
   if (state.focus) {
-    if (node === state.focus) {
-      // El nodo bajo el cursor solo se resalta: su nombre ya va en el recuadro (tooltip)
-      res.highlighted = true;
-      res.zIndex = 3;
-    } else if (state.focusSet.has(node)) {
+    if (state.focusSet.has(node)) {
       res.zIndex = 2;
     } else {
       res.color = dimColor(data.color);
@@ -439,6 +508,27 @@ function nodeReducer(node, data) {
       res.forceLabel = false;
       res.zIndex = 0;
     }
+  } else if (state.path) {
+    // Ruta: sus nodos con nombre; el resto, atenuado
+    if (state.path.nodeSet.has(node)) {
+      res.label = data.label;
+      res.highlighted = true;
+      res.forceLabel = true;
+      res.showLabel = true;
+      res.zIndex = 3;
+    } else {
+      res.color = dimColor(data.color);
+      res.label = "";
+      res.forceLabel = false;
+      res.zIndex = 0;
+    }
+  }
+  if (node === state.hovered) {
+    // El nodo bajo el cursor se resalta, sin tocar a los demás; su nombre ya va en el recuadro
+    res.color = data.color;
+    res.size = Math.max(res.size, HOVER_RADIUS / renderer.scaleSize(1));
+    res.highlighted = true;
+    res.zIndex = 3;
   }
   if (node === state.selected) {
     // El nombre en el lienzo es exclusivo del nodo seleccionado (clic)
@@ -457,9 +547,9 @@ function edgeReducer(edge, data) {
     res.hidden = true;
     return res;
   }
+  const [s, t] = view.extremities(edge);
   if (state.focus) {
-    const [s, t] = view.extremities(edge);
-    const inExtra = state.focus === state.selected && (state.extra.has(s) || state.extra.has(t)) && state.focusSet.has(s) && state.focusSet.has(t);
+    const inExtra = (state.extra.has(s) || state.extra.has(t)) && state.focusSet.has(s) && state.focusSet.has(t);
     if (s === state.focus || t === state.focus || inExtra) {
       res.color = EDGE_COLORS[data.tipo];
       res.size = Math.max(data.size, 1.4) * 1.4;
@@ -472,8 +562,46 @@ function edgeReducer(edge, data) {
       res.color = theme.fadedEdge;
       res.zIndex = 0;
     }
+  } else if (state.path) {
+    if (state.path.edgeSet.has(edge)) {
+      res.color = EDGE_COLORS[data.tipo];
+      res.size = Math.max(data.size, 2) * 1.6;
+      res.type = "arrow";
+      res.zIndex = 2;
+    } else {
+      res.color = theme.fadedEdge;
+      res.zIndex = 0;
+    }
+  }
+  if (state.hovered && (s === state.hovered || t === state.hovered) && !state.path?.edgeSet.has(edge)) {
+    // Relaciones directas del nodo bajo el cursor. Las de jerarquía son grises: van en un tono más
+    // fuerte, porque con el suyo casi no se distinguen de las demás. En los poderes no: son decenas
+    // de líneas a la vez y sería un destello
+    const strong = raw.get(state.hovered).tipo !== "poder";
+    res.color = strong && data.jerarquico ? theme.muted : EDGE_COLORS[data.tipo];
+    res.size = strong ? Math.max(data.size * 1.4, HOVER_EDGE / renderer.scaleSize(1)) : data.size * 1.4;
+    res.type = "arrow";
+    res.zIndex = 2;
+  }
+  if (edge === state.hoveredEdge) {
+    res.color = EDGE_COLORS[data.tipo];
+    res.size = Math.max(data.size, 1.5) * 2;
+    res.type = "arrow";
+    res.zIndex = 3;
   }
   return res;
+}
+
+/** Partículas de una relación con monto: solo si está a la vista y no atenuada. */
+function flowStyle(edge, attrs) {
+  if (table?.isOpen || !state.filters.edges.has(attrs.tipo)) return null;
+  const [s, t] = view.extremities(edge);
+  if (!state.allowed.has(s) || !state.allowed.has(t)) return null;
+  const near = state.hovered && (s === state.hovered || t === state.hovered);
+  if (near) return { color: EDGE_COLORS[attrs.tipo], alpha: 0.9 };
+  if (state.focus && s !== state.focus && t !== state.focus) return null;
+  if (!state.focus && state.path && !state.path.edgeSet.has(edge)) return null;
+  return { color: EDGE_COLORS[attrs.tipo], alpha: 0.9 };
 }
 
 /* ------------------------------------------------------------------ *
@@ -584,6 +712,7 @@ function createRenderer() {
     edgeReducer,
     zIndex: true,
     renderEdgeLabels: false,
+    enableEdgeEvents: true, // recuadro al pasar el cursor por una relación
     labelFont: fontFamily,
     // Sin etiquetas automáticas: solo las forzadas (poderes, seleccionado) y la del cursor
     labelRenderedSizeThreshold: 1e6,
@@ -599,6 +728,8 @@ function createRenderer() {
   renderer.setCustomBBox({ x: [-w / 2, w / 2], y: [-h / 2, h / 2] });
 
   renderer.createCanvasContext("backdrop", { beforeLayer: "edges" });
+  // Antes del primer resize, para que sigma le dé el tamaño del contenedor
+  flows = createFlowLayer({ renderer, view, style: flowStyle });
   renderer.resize(true);
   backdropCtx = renderer.getCanvases().backdrop.getContext("2d");
   renderer.on("beforeRender", () => {
@@ -611,12 +742,18 @@ function createRenderer() {
     if (container.clientWidth && container.clientHeight) renderer.resize().refresh();
   }).observe(container);
 
+  const hit = createHitTest({ renderer, view, isShown });
+
   const tooltip = $("#tooltip");
   const showTooltip = (node, x, y) => {
     const n = raw.get(node);
     const b = budgetOf(n);
     const metric = state.metric;
-    const amount = b ? `${METRIC_LABELS[metric]}: <b>${formatMoney(b[metric])}</b>` : "";
+    let amount = b ? `${METRIC_LABELS[metric]}: <b>${formatMoney(b[metric])}</b>` : "";
+    if (!MONEY_METRICS.includes(state.sizeBy)) {
+      const v = measures.valueOf(n, state.sizeBy);
+      if (v !== null) amount += `${amount ? "<br>" : ""}${MEASURES[state.sizeBy].short}: <b>${measures.format(state.sizeBy, v)}</b>`;
+    }
     const exec = state.colorBy === "ejecucion" && b ? execText(b) : "";
     const metaTxt = [NODE_TYPE_LABELS[n.tipo], n.poder && PODER_LABELS[n.poder]].filter(Boolean).join(" · ");
     const more = state.expanded.has(node) ? 0 : hiddenCount(node);
@@ -634,8 +771,7 @@ function createRenderer() {
     positionTooltip(x, y);
   };
   const positionTooltip = (x, y) => {
-    const w = container.clientWidth;
-    const h = container.clientHeight;
+    const { w, h } = freeArea(); // sin lo que tapa el panel de detalle
     const tw = tooltip.offsetWidth;
     const th = tooltip.offsetHeight;
     let left = x + 16;
@@ -647,10 +783,33 @@ function createRenderer() {
   };
   const hideTooltip = () => (tooltip.hidden = true);
 
+  // Recuadro de una relación: tipo, origen → destino y, si lleva dinero, sus montos
+  const showEdgeTooltip = (edge, x, y) => {
+    const a = view.getEdgeAttributes(edge);
+    const [s, t] = view.extremities(edge);
+    const kind = EDGE_TYPES[a.tipo]?.label || a.tipo;
+    const verb = EDGE_STEP[a.tipo]?.out || "→";
+    let extra = "";
+    if (a.monto) {
+      const m = a.monto;
+      extra = `<div class="t-amount">${METRIC_LABELS[state.metric]}: <b>${formatMoney(m[state.metric])}</b></div>`;
+      if (state.metric !== "aprobado" && m.aprobado !== undefined) extra += `<div class="t-meta">Aprobado: ${formatMoney(m.aprobado)}</div>`;
+      const ex = execText(m);
+      if (ex) extra += `<div class="t-meta">${escapeHtml(ex)}</div>`;
+    } else if (a.articulo) extra = `<div class="t-meta">Art. ${escapeHtml(a.articulo)}</div>`;
+    tooltip.innerHTML = `<div class="t-kind"><span class="t-line" style="background:${EDGE_COLORS[a.tipo]}"></span>${escapeHtml(kind)}</div>
+      <div class="t-name">${escapeHtml(shortLabel(displayName(raw.get(s)), 70))}</div>
+      <div class="t-rel">${escapeHtml(verb)}</div>
+      <div class="t-name">${escapeHtml(shortLabel(displayName(raw.get(t)), 70))}</div>${extra}`;
+    tooltip.hidden = false;
+    positionTooltip(x, y);
+  };
+
   renderer.on("enterNode", ({ node, event }) => {
     if (state.dragged) return;
+    state.hoveredEdge = null;
+    renderer.hoveredEdge = null; // para que sigma avise de nuevo al volver del nodo a la relación
     state.hovered = node;
-    computeFocus();
     container.classList.add("hovering");
     showTooltip(node, event.x, event.y);
     renderer.refresh({ skipIndexation: true });
@@ -658,7 +817,6 @@ function createRenderer() {
   renderer.on("leaveNode", () => {
     if (state.dragged) return;
     state.hovered = null;
-    computeFocus();
     container.classList.remove("hovering");
     hideTooltip();
     renderer.refresh({ skipIndexation: true });
@@ -669,12 +827,34 @@ function createRenderer() {
     if (node === state.selected) toggleExpand(node);
     else selectNode(node, { camera: "cluster" });
   });
-  renderer.on("clickStage", () => {
+  const clickOutside = () => {
+    if (state.picking) return cancelPicking();
+    if (state.path) return clearPath();
     if (state.selected) selectNode(null);
+  };
+  renderer.on("clickStage", clickOutside);
+  renderer.on("clickEdge", clickOutside);
+  renderer.on("enterEdge", ({ edge, event }) => {
+    if (state.dragged || state.hovered) return;
+    state.hoveredEdge = edge;
+    container.classList.add("hovering");
+    showEdgeTooltip(edge, event.x, event.y);
+    renderer.refresh({ skipIndexation: true });
+  });
+  renderer.on("leaveEdge", () => {
+    if (!state.hoveredEdge) return;
+    state.hoveredEdge = null;
+    if (!state.hovered) {
+      container.classList.remove("hovering");
+      hideTooltip();
+    }
+    renderer.refresh({ skipIndexation: true });
   });
 
   // Arrastrar nodos
-  renderer.on("downNode", ({ node }) => {
+  renderer.on("downNode", ({ node, event }) => {
+    // Con la tolerancia no basta estar cerca: ahí se mueve el mapa, no el nodo
+    if (!hit.touches(node, event)) return;
     state.dragged = node;
     state.dragMoved = false;
   });
@@ -688,7 +868,7 @@ function createRenderer() {
       event.preventSigmaDefault();
       event.original.preventDefault();
       event.original.stopPropagation();
-    } else if (state.hovered) positionTooltip(event.x, event.y);
+    } else if (state.hovered || state.hoveredEdge) positionTooltip(event.x, event.y);
   });
   const endDrag = () => {
     if (!state.dragged) return;
@@ -699,6 +879,7 @@ function createRenderer() {
   };
   renderer.on("upNode", endDrag);
   renderer.on("upStage", endDrag);
+  renderer.on("upEdge", endDrag);
 }
 
 /* ------------------------------------------------------------------ *
@@ -725,8 +906,11 @@ function freeArea() {
   return { w, h, shiftX, shiftY };
 }
 
-/** Estado de cámara que encuadra `ids` (posiciones finales según el modo activo). */
-function cameraTarget(ids) {
+/**
+ * Estado de cámara que encuadra `ids` (posiciones finales según el modo activo).
+ * `screenPad`: margen extra en píxeles de pantalla (el de base se encoge al alejar la cámara).
+ */
+function cameraTarget(ids, { screenPad = 0 } = {}) {
   const pts = ids
     .filter((id) => view.hasNode(id) && mode.posOf(id))
     .map((id) => ({ ...mode.posOf(id), s: view.getNodeAttribute(id, "size") }));
@@ -747,7 +931,7 @@ function cameraTarget(ids) {
   const PAD = 110; // margen para la etiqueta del nodo seleccionado
   const pw = Math.abs(b.x - a.x) + 2 * PAD;
   const ph = Math.abs(b.y - a.y) + 2 * PAD;
-  let ratio = Math.max(pw / Math.max(200, w), ph / Math.max(200, h));
+  let ratio = Math.max(pw / Math.max(200, w - 2 * screenPad), ph / Math.max(200, h - 2 * screenPad));
   ratio = Math.min(Math.max(ratio, mode.minRatio), 30);
   const center = renderer.graphToViewport({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, { cameraState: base });
   const c = renderer.viewportToFramedGraph(center, { cameraState: base });
@@ -763,8 +947,8 @@ function cameraTarget(ids) {
 }
 
 /** zoomIn=false: solo aleja si hace falta (no acerca de golpe). */
-function frameNodes(ids, { zoomIn = true, duration = 700 } = {}) {
-  const target = cameraTarget(ids);
+function frameNodes(ids, { zoomIn = true, duration = 700, screenPad = 0 } = {}) {
+  const target = cameraTarget(ids, { screenPad });
   if (!target) return;
   const camera = renderer.getCamera();
   if (!zoomIn) target.ratio = Math.max(target.ratio, camera.ratio);
@@ -821,13 +1005,19 @@ function currentView() {
 function syncViewButtons() {
   const v = currentView();
   document.querySelectorAll(".mode-switch [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === v)));
+  // El orden solo existe en los anillos del radial; en las otras vistas el botón queda sin marcar
+  const sorted = state.sorted && v === "radial";
+  $("#btn-sort").setAttribute("aria-pressed", String(sorted));
+  $("#sort-hint").hidden = !sorted;
 }
 
 /** Cambia entre los modos del grafo y la tabla. */
 function setView(name) {
+  if (name === "radial" && state.flowsOnly) setFlowsOnly(false, { camera: false });
   if (name === TABLE) {
     if (table.isOpen) return;
     table.open();
+    flows?.setPaused(true);
     document.body.dataset.view = TABLE;
     $("#tooltip").hidden = true;
     syncViewButtons();
@@ -837,6 +1027,7 @@ function setView(name) {
   const wasTable = table?.isOpen;
   if (wasTable) {
     table.close();
+    flows?.setPaused(false);
     document.body.dataset.view = "grafo";
   }
   setMode(name);
@@ -902,13 +1093,30 @@ function readHash() {
     const id = decodeURIComponent(m[1]);
     out.nodo = graph.hasNode(id) ? id : null;
   } else out.nodo = null;
+  const t = location.hash.match(/tam=([a-zA-Z]+)/);
+  out.tam = t && MEASURES[t[1]] ? t[1] : "ejercido";
+  const mn = location.hash.match(/min=(\d+)/);
+  out.min = mn ? Number(mn[1]) : 0;
+  out.orden = /(?:^#|&)orden=1(?:&|$)/.test(location.hash);
+  out.flujos = /(?:^#|&)flujos=1(?:&|$)/.test(location.hash);
+  const r = location.hash.match(/ruta=([^&]+)/);
+  out.ruta = null;
+  if (r) {
+    const ends = r[1].split(",").map(decodeURIComponent);
+    if (ends.length === 2 && ends.every((id) => graph.hasNode(id))) out.ruta = ends;
+  }
   return out;
 }
 
 function hashFor({ embed = EMBED } = {}) {
   const parts = [`vista=${currentView()}`];
   if (state.selected) parts.push(`nodo=${encodeURIComponent(state.selected)}`);
+  if (state.path) parts.push(`ruta=${encodeURIComponent(state.path.from)},${encodeURIComponent(state.path.to)}`);
   if (state.colorBy !== "poder") parts.push(`color=${state.colorBy}`);
+  if (state.sizeBy !== "ejercido") parts.push(`tam=${state.sizeBy}`);
+  if (state.minPct) parts.push(`min=${state.minPct}`);
+  if (state.sorted && mode.name === "radial") parts.push("orden=1");
+  if (state.flowsOnly) parts.push("flujos=1");
   if (embed) parts.push("embed=1");
   return `#${parts.join("&")}`;
 }
@@ -927,9 +1135,18 @@ function writeHash() {
  * Imagen PNG de la vista actual
  * ------------------------------------------------------------------ */
 function downloadPng({ source } = {}) {
-  const viewName = { radial: "Vista radial", vinculos: "Vista de vínculos" }[mode.name] || "Vista";
+  const viewName =
+    ({ radial: "Vista radial", vinculos: "Vista de vínculos" }[mode.name] || "Vista") + (state.flowsOnly ? " · Flujos de dinero" : "");
   const colorName = state.colorBy === "ejecucion" ? "Color: ejecución del presupuesto (ejercido vs. aprobado)" : "Color: poder";
-  const sel = state.selected ? ` · Seleccionado: ${displayName(raw.get(state.selected))}` : "";
+  const sel = state.selected
+    ? ` · Seleccionado: ${displayName(raw.get(state.selected))}`
+    : state.path
+      ? ` · Ruta: ${raw.get(state.path.from).nombre} → ${raw.get(state.path.to).nombre}`
+      : "";
+  const sizeName =
+    (state.sizeBy !== "ejercido" ? ` · Tamaño: ${MEASURES[state.sizeBy].label.toLowerCase()}` : "") +
+    (state.sorted && mode.name === "radial" ? " · De menor a mayor (manecillas del reloj)" : "") +
+    (state.minPct ? ` · Sin el ${state.minPct}% más pequeño` : "");
   const legend =
     state.colorBy === "ejecucion"
       ? [...EXEC_BINS, EXEC_SPECIAL.sinAprobado].map((b) => ({ color: execColor(b.key), label: execLabel(b.key) }))
@@ -939,10 +1156,17 @@ function downloadPng({ source } = {}) {
           { color: TYPE_COLORS.ley, label: NODE_TYPE_PLURAL.ley },
         ];
   const css = getComputedStyle(document.documentElement);
-  const slug = state.selected ? "-" + state.selected.replace(/[^a-z0-9]+/gi, "-").toLowerCase() : "";
+  const slugOf = (id) => id.replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  const slug = state.selected
+    ? "-" + slugOf(state.selected)
+    : state.path
+      ? `-ruta-${slugOf(state.path.from)}-${slugOf(state.path.to)}`
+      : state.flowsOnly
+        ? "-flujos"
+        : "";
   return exportPng(renderer, {
     title: "Gobierno de México 2025 · Poderes, ramos y presupuesto",
-    subtitle: `${viewName} · ${colorName}${sel} · ${formatInt(view.order)} de ${formatInt(graph.order)} nodos`,
+    subtitle: `${viewName} · ${colorName}${sizeName}${sel} · ${formatInt(shownCount())} de ${formatInt(graph.order)} nodos`,
     legend,
     source: source || `Fuente: Cuenta Pública 2025 · ${location.host}${location.pathname}`,
     filename: `gobierno-mx-2025-${mode.name}${slug}.png`,
@@ -966,6 +1190,25 @@ function downloadPng({ source } = {}) {
  */
 function selectNode(node, { camera = "cluster", updateHash = true, expandIt = true } = {}) {
   if (node && !graph.hasNode(node)) node = null;
+  // Eligiendo el destino de una ruta: el nodo elegido (clic, búsqueda o panel) es el destino
+  if (state.picking) {
+    if (node && node !== state.picking) {
+      showPath(state.picking, node);
+      return;
+    }
+    cancelPicking();
+    if (!node) return;
+  }
+  if (state.path) {
+    clearPath({ silent: true });
+    if (!node) {
+      $("#details").hidden = true;
+      afterStructureChange({ alpha: 0.4 });
+      if (updateHash) writeHash();
+      return;
+    }
+  }
+  if (node && !state.allowed.has(node)) allowNode(node);
   const prev = state.selected;
   state.selected = node;
   state.extra = new Set();
@@ -986,11 +1229,109 @@ function selectNode(node, { camera = "cluster", updateHash = true, expandIt = tr
   if (updateHash) writeHash();
   if (!node) {
     $("#details").hidden = true;
-    renderer.refresh({ skipIndexation: true });
     return;
   }
   renderDetails(node);
   if (camera === "cluster") mode.whenSettled(() => frameFocus(node, [...state.extra]));
+}
+
+/* ------------------------------------------------------------------ *
+ * Ruta entre dos nodos
+ * ------------------------------------------------------------------ */
+function startPicking(from) {
+  state.picking = from;
+  const banner = $("#path-banner");
+  banner.querySelector(".pb-from").textContent = shortLabel(displayName(raw.get(from)), 48);
+  banner.hidden = false;
+  $("#search-input").placeholder = "Busca el destino de la ruta…";
+}
+
+function cancelPicking() {
+  if (!state.picking) return;
+  state.picking = null;
+  $("#path-banner").hidden = true;
+  $("#search-input").placeholder = $("#search-input").dataset.placeholder;
+}
+
+/** Muestra la ruta más corta entre dos nodos con los filtros activos. Devuelve false si no hay. */
+function showPath(from, to, { updateHash = true, camera = true } = {}) {
+  for (const id of [from, to]) if (!state.allowed.has(id)) allowNode(id);
+  const res = shortestPath(graph, from, to, {
+    nodeOk: (id) => state.allowed.has(id),
+    edgeOk: (a) => state.filters.edges.has(a.tipo),
+    weightOf: (a) => PATH_WEIGHT[a.tipo] || 1,
+  });
+  if (!res) {
+    toast(`No hay una ruta entre «${shortLabel(raw.get(from).nombre, 40)}» y «${shortLabel(raw.get(to).nombre, 40)}» con los filtros actuales.`);
+    return false;
+  }
+  cancelPicking();
+  clearPath({ silent: true });
+  // La ruta se muestra sola: se pliega todo lo desplegado y se agregan sus nodos
+  state.selected = null;
+  state.extra = new Set();
+  for (const id of view.nodes()) if (!isBase(id)) removeFromView(id);
+  state.expanded.clear();
+  state.revealers.clear();
+  state.autoBy.clear();
+  res.nodes.forEach((id, i) => {
+    if (!view.hasNode(id)) addToView(id, res.nodes[i - 1] ?? null);
+    addRevealer(id, PATH);
+  });
+  state.path = { from, to, nodes: res.nodes, edges: res.edges, nodeSet: new Set(res.nodes), edgeSet: new Set(res.edges) };
+  afterStructureChange({ alpha: 0.6 });
+  renderPath();
+  renderer.refresh();
+  if (updateHash) writeHash();
+  if (camera) mode.whenSettled(() => frameNodes(res.nodes, { zoomIn: true, screenPad: 70 }));
+  return true;
+}
+
+/** Quita la ruta y los nodos que solo estaban por ella. `silent`: sin redibujar ni tocar el enlace. */
+function clearPath({ silent = false } = {}) {
+  if (!state.path) return;
+  state.path = null;
+  for (const [id, set] of [...state.revealers]) {
+    if (set.delete(PATH) && set.size === 0 && !state.expanded.has(id)) removeFromView(id);
+  }
+  if (silent) return;
+  $("#details").hidden = true;
+  afterStructureChange({ alpha: 0.4 });
+  renderer.refresh();
+  writeHash();
+}
+
+function renderPath() {
+  const p = state.path;
+  const parts = [];
+  const steps = p.edges.length;
+  parts.push(`<div class="d-kicker"><svg class="k-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8"/></svg>Ruta entre dos nodos</div>`);
+  parts.push(`<h2 id="details-title">${escapeHtml(raw.get(p.from).nombre)} → ${escapeHtml(raw.get(p.to).nombre)}</h2>`);
+  parts.push(`<p class="path-sum">${formatInt(steps)} ${steps === 1 ? "relación" : "relaciones"} de distancia. Es la ruta más corta con las relaciones visibles; el fundamento legal cuenta doble para preferir la jerarquía y el dinero.</p>`);
+  parts.push(`<div class="action-row">
+    <button type="button" class="action-btn" data-action="reverse-path">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M7 20l-3-3M7 20l3-3M17 20V4M17 4l-3 3M17 4l3 3"/></svg>Invertir</button>
+    <button type="button" class="action-btn" data-action="clear-path">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>Quitar ruta</button></div>`);
+  const items = [];
+  p.nodes.forEach((id, i) => {
+    if (i > 0) {
+      const e = p.edges[i - 1];
+      const a = graph.getEdgeAttributes(e);
+      const fwd = graph.source(e) === p.nodes[i - 1];
+      const verb = (EDGE_STEP[a.tipo] || { out: a.tipo, in: a.tipo })[fwd ? "out" : "in"];
+      const extra = a.monto ? ` · ${formatMoney(a.monto[state.metric])} ${METRIC_LABELS[state.metric].toLowerCase()}` : a.articulo ? ` · Art. ${a.articulo}` : "";
+      items.push(`<li class="step-rel"><span class="step-line" style="background:${EDGE_COLORS[a.tipo]}"></span>${escapeHtml(verb + extra)}</li>`);
+    }
+    items.push(nodeButton(id, NODE_TYPE_LABELS[raw.get(id).tipo]).replace("<li>", '<li class="step-node">'));
+  });
+  parts.push(`<ol class="nlist path-steps">${items.join("")}</ol>`);
+  const panel = $("#details");
+  $("#details-body").innerHTML = parts.join("");
+  panel.hidden = false;
+  panel.setAttribute("aria-labelledby", "details-title");
+  panel.scrollTop = 0;
+  panel.dataset.shown = "";
 }
 
 /**
@@ -1062,6 +1403,8 @@ function allowNode(node) {
   if (n.poder && PODER_COLORS[n.poder]) f.poder.add(n.poder);
   const k = tipoUrKey(n);
   if (k) f.tipoUr.add(k);
+  // Lo pedido explícitamente (y su ruta jerárquica) se ve aunque no pase el umbral o los flujos
+  for (let p = node; p; p = parentOf(p)) state.forced.add(p);
   syncFilterInputs();
   recomputeAllowed();
 }
@@ -1113,6 +1456,11 @@ function listSection(title, items, key) {
 
 let currentLists = {};
 
+function pathBtn() {
+  return `<button type="button" class="action-btn" data-action="pick-path" title="Encuentra cómo se conecta con otro nodo">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.5 6H14a4 4 0 0 1 0 8h-4a4 4 0 0 0 0 8"/></svg>Ruta hacia…</button>`;
+}
+
 function renderDetails(node) {
   const n = raw.get(node);
   const metric = state.metric;
@@ -1144,10 +1492,10 @@ function renderDetails(node) {
       ? "Ocultar conexiones"
       : `Mostrar ${formatInt(hidden)} ${hidden === 1 ? "conexión" : "conexiones"}`;
     if (expanded || hidden) {
-      parts.push(`<button type="button" class="action-btn" data-action="toggle" aria-pressed="${expanded}">
-        <svg viewBox="0 0 24 24" aria-hidden="true">${expanded ? '<path d="M5 12h14"/>' : '<path d="M12 5v14M5 12h14"/>'}</svg>${label}</button>`);
-    }
-  }
+      parts.push(`<div class="action-row"><button type="button" class="action-btn" data-action="toggle" aria-pressed="${expanded}">
+        <svg viewBox="0 0 24 24" aria-hidden="true">${expanded ? '<path d="M5 12h14"/>' : '<path d="M12 5v14M5 12h14"/>'}</svg>${label}</button>${pathBtn()}</div>`);
+    } else parts.push(`<div class="action-row">${pathBtn()}</div>`);
+  } else parts.push(`<div class="action-row">${pathBtn()}</div>`);
 
   // Monto principal
   if (b) {
@@ -1175,6 +1523,9 @@ function renderDetails(node) {
   if (n.tipo_ramo) facts.push(["Tipo de ramo", escapeHtml(TIPO_RAMO_LABELS[n.tipo_ramo] || n.tipo_ramo)]);
   if (n.tipo === "unidad_responsable") facts.push(["Tipo de UR", escapeHtml(n.tipo_ur || SIN_CLASIFICAR)]);
   if (n.plazas !== undefined) facts.push(["Plazas", formatInt(n.plazas)]);
+  else if (measures.plazasOf(n) > 0) facts.push(["Plazas", `${formatInt(measures.plazasOf(n))} <span class="muted">(suma de sus unidades)</span>`]);
+  const pp = measures.valueOf(n, "porPlaza");
+  if (pp !== null) facts.push(["Ejercido por plaza", formatMoney(pp)]);
   if (n.sin_presupuesto) facts.push(["Presupuesto", "Sin presupuesto asignado"]);
   if (n.fecha_version) facts.push(["Versión", escapeHtml(n.fecha_version)]);
   if (n.archivo) facts.push(["Archivo", `<code>${escapeHtml(n.archivo)}</code>`]);
@@ -1269,6 +1620,18 @@ function setupDetailsEvents() {
       toggleExpand(state.selected);
       return;
     }
+    if (ev.target.closest("[data-action=pick-path]") && state.selected) {
+      startPicking(state.selected);
+      return;
+    }
+    if (ev.target.closest("[data-action=clear-path]")) {
+      clearPath();
+      return;
+    }
+    if (ev.target.closest("[data-action=reverse-path]") && state.path) {
+      showPath(state.path.to, state.path.from, { camera: false });
+      return;
+    }
     const more = ev.target.closest("[data-more]");
     if (more) {
       const key = more.dataset.more;
@@ -1277,7 +1640,11 @@ function setupDetailsEvents() {
       more.remove();
     }
   });
-  $("#btn-close-details").addEventListener("click", () => selectNode(null));
+  $("#btn-close-details").addEventListener("click", () => {
+    if (state.path) clearPath();
+    else selectNode(null);
+  });
+  $("#btn-cancel-path").addEventListener("click", cancelPicking);
 }
 
 /* ------------------------------------------------------------------ *
@@ -1330,40 +1697,157 @@ function buildFilters(data) {
       if (input.checked) set.add(input.value);
       else set.delete(input.value);
       input.closest(".check").classList.toggle("off", !input.checked);
-      recomputeAllowed();
-      if (state.selected && !state.allowed.has(state.selected)) selectNode(null);
-      updateCounts();
-      computeFocus();
-      mode.onFilter?.();
-      renderer.refresh();
-      if (state.selected) renderDetails(state.selected);
-      table.refresh();
+      applyFilters();
     }
   });
 
   $("#color-select").addEventListener("change", (ev) => setColorBy(ev.target.value));
 
-  $("#metric-select").addEventListener("change", (ev) => {
-    state.metric = ev.target.value;
-    const upd = (id, attrs) => ({ ...attrs, size: sizeFor(raw.get(id), state.metric) });
-    graph.updateEachNodeAttributes(upd, { attributes: ["size"] });
-    view.updateEachNodeAttributes(upd);
-    const updE = (id, attrs) => ({ ...attrs, size: edgeSize(attrs, state.metric) });
-    graph.updateEachEdgeAttributes(updE, { attributes: ["size"] });
-    view.updateEachEdgeAttributes(updE);
-    mode.onMetric();
-    if (state.selected) renderDetails(state.selected);
+  $("#metric-select").addEventListener("change", (ev) => setSizeBy(ev.target.value));
+
+  $("#btn-sort").addEventListener("click", () => {
+    const on = !(state.sorted && currentView() === "radial");
+    if (on && currentView() !== "radial") setView("radial");
+    setSorted(on);
+  });
+
+  // Umbral: se aplica mientras se arrastra, como mucho una vez por cuadro
+  let minFrame = 0;
+  $("#min-range").addEventListener("input", (ev) => {
+    const v = Number(ev.target.value);
+    cancelAnimationFrame(minFrame);
+    minFrame = requestAnimationFrame(() => setMinPct(v));
   });
 
   $("#btn-view-reset").addEventListener("click", () => {
+    if (state.flowsOnly) return setFlowsOnly(false);
     selectNode(null);
     resetView();
     mode.whenSettled(() => frameAll({ zoomIn: true }), 900);
   });
   $("#btn-view-all").addEventListener("click", () => {
+    if (state.flowsOnly) setFlowsOnly(false, { camera: false });
+    else clearPath();
     showAll();
     frameAll({ zoomIn: true });
   });
+  $("#btn-flows").addEventListener("click", () => setFlowsOnly(!state.flowsOnly));
+}
+
+/* ------------------------------------------------------------------ *
+ * Tamaño de los nodos y umbral
+ * ------------------------------------------------------------------ */
+function setSizeBy(key, { updateHash = true } = {}) {
+  if (!MEASURES[key]) key = "ejercido";
+  const changed = key !== state.sizeBy;
+  state.sizeBy = key;
+  const metricChanged = MONEY_METRICS.includes(key) && key !== state.metric;
+  if (MONEY_METRICS.includes(key)) state.metric = key;
+  $("#metric-select").value = key;
+  $("#size-hint").textContent = MEASURES[key].hint;
+  if (!changed && !metricChanged) return;
+  const upd = (id, attrs) => ({ ...attrs, size: sizeFor(raw.get(id), state.sizeBy) });
+  graph.updateEachNodeAttributes(upd, { attributes: ["size"] });
+  view.updateEachNodeAttributes(upd);
+  if (metricChanged) {
+    const updE = (id, attrs) => ({ ...attrs, size: edgeSize(attrs, state.metric) });
+    graph.updateEachEdgeAttributes(updE, { attributes: ["size"] });
+    view.updateEachEdgeAttributes(updE);
+  }
+  if (!renderer) return;
+  if (state.minPct) {
+    computeThreshold();
+    applyFilters();
+  }
+  renderThreshold();
+  mode.onMetric();
+  if (state.sorted && mode.name === "radial") followFocus();
+  if (state.selected) renderDetails(state.selected);
+  else if (state.path) renderPath();
+  if (updateHash) writeHash();
+}
+
+/** Ordena los nodos del radial por tamaño: de menor a mayor en el sentido de las manecillas. */
+function setSorted(on, { updateHash = true } = {}) {
+  on = !!on;
+  if (on === state.sorted) return;
+  state.sorted = on;
+  syncViewButtons();
+  if (mode.name === "radial") {
+    mode.onSort();
+    followFocus();
+  }
+  if (updateHash) writeHash();
+}
+
+/** Si los nodos cambiaron de lugar, la cámara sigue a la selección o a la ruta. */
+function followFocus() {
+  if (state.selected) frameFocus(state.selected, [...state.extra]);
+  else if (state.path) frameNodes(state.path.nodes, { screenPad: 70 });
+}
+
+function setMinPct(pct, { updateHash = true } = {}) {
+  pct = Math.max(0, Math.min(95, Math.round(Number(pct) / 5) * 5 || 0));
+  $("#min-range").value = String(pct);
+  if (pct === state.minPct) return renderThreshold();
+  state.minPct = pct;
+  state.forced.clear();
+  computeThreshold();
+  renderThreshold();
+  if (!renderer) return;
+  applyFilters();
+  if (updateHash) writeHash();
+}
+
+function renderThreshold() {
+  const out = $("#min-out");
+  const range = $("#min-range");
+  range.setAttribute("aria-valuetext", state.minPct ? `Ocultar el ${state.minPct}% más pequeño` : "Sin ocultar");
+  if (!state.minPct) {
+    out.textContent = "Se muestran todos los nodos.";
+    return;
+  }
+  let kept = 0, total = 0;
+  for (const n of raw.values()) {
+    if (!THRESHOLD_TYPES.has(n.tipo)) continue;
+    total++;
+    if (state.minPass.has(n.id)) kept++;
+  }
+  const m = MEASURES[state.sizeBy];
+  out.innerHTML = `Se ocultan los de ${escapeHtml(m.short.toLowerCase())} menor a <b>${escapeHtml(measures.format(state.sizeBy, state.minValue))}</b>.
+    Quedan ${formatInt(kept)} de ${formatInt(total)} ramos, unidades y estados.`;
+}
+
+/* ------------------------------------------------------------------ *
+ * Flujos de dinero: solo las relaciones con monto y los nodos que unen
+ * ------------------------------------------------------------------ */
+function setFlowsOnly(on, { updateHash = true, camera = true } = {}) {
+  on = !!on;
+  $("#btn-flows").setAttribute("aria-pressed", String(on));
+  if (on === state.flowsOnly) return;
+  cancelPicking();
+  clearPath({ silent: true });
+  if (state.selected) selectNode(null, { updateHash: false });
+  if (on) {
+    state.savedEdges = new Set(state.filters.edges);
+    state.filters.edges = new Set(MONEY_EDGES);
+  } else {
+    state.filters.edges = state.savedEdges || new Set(Object.keys(EDGE_TYPES));
+    state.savedEdges = null;
+  }
+  state.flowsOnly = on;
+  state.forced.clear();
+  // En el radial los estados (que comparten los mismos ramos de origen) se amontonan: los flujos
+  // se ven en Vínculos, donde cada estado queda junto a quien le transfiere
+  if (on && currentView() !== "vinculos") setView("vinculos");
+  syncFilterInputs();
+  recomputeAllowed();
+  resetView();
+  if (on) showAll();
+  table.refresh();
+  renderer.refresh();
+  if (camera) mode.whenSettled(() => frameAll({ zoomIn: true }), 1200);
+  if (updateHash) writeHash();
 }
 
 function syncFilterInputs() {
@@ -1443,6 +1927,7 @@ function searchMeta(n) {
 
 function setupSearch() {
   const input = $("#search-input");
+  input.dataset.placeholder = input.placeholder;
   const list = $("#search-results");
   let results = [];
   let active = -1;
@@ -1557,15 +2042,26 @@ function setupControls() {
       $("#search-input").focus();
     } else if (ev.key === "Escape" && !typing) {
       if (sidebar.classList.contains("open")) setSidebar(false);
+      else if (state.picking) cancelPicking();
+      else if (state.path) clearPath();
       else if (state.selected) selectNode(null);
     }
   });
 
   window.addEventListener("hashchange", () => {
-    const { vista, nodo, color } = readHash();
-    setColorBy(color);
-    if (vista && vista !== currentView()) setView(vista);
-    if (nodo !== state.selected) selectNode(nodo);
+    const h = readHash();
+    setColorBy(h.color);
+    if (h.vista && h.vista !== currentView()) setView(h.vista);
+    setSizeBy(h.tam, { updateHash: false });
+    setMinPct(h.min, { updateHash: false });
+    setSorted(h.orden, { updateHash: false });
+    if (h.flujos !== state.flowsOnly) setFlowsOnly(h.flujos, { updateHash: false });
+    if (h.ruta) {
+      if (!state.path || state.path.from !== h.ruta[0] || state.path.to !== h.ruta[1]) showPath(h.ruta[0], h.ruta[1], { updateHash: false });
+    } else {
+      if (state.path) clearPath();
+      if (h.nodo !== state.selected) selectNode(h.nodo);
+    }
   });
 
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
@@ -1605,6 +2101,10 @@ async function main() {
     loaderText.textContent = "Construyendo el grafo…";
     state.colorBy = readHash().color === "ejecucion" ? "ejecucion" : "poder";
     buildGraph(data);
+    const h0 = readHash();
+    setSizeBy(h0.tam, { updateHash: false });
+    setMinPct(h0.min, { updateHash: false });
+    state.sorted = h0.orden;
     recomputeAllowed();
     buildFilters(data);
     buildSearchIndex();
@@ -1626,7 +2126,7 @@ async function main() {
       },
     });
 
-    const ctx = { graph, view, raw, state, parentOf, sizeFor, metrics: Object.keys(METRIC_LABELS) };
+    const ctx = { graph, view, raw, state, parentOf, sizeFor, magnitude: measures.magnitude, metrics: Object.keys(MEASURES) };
     modes.radial = createRadialMode(ctx);
     modes.vinculos = createVinculosMode(ctx);
     setMode(initialMode());
@@ -1646,10 +2146,13 @@ async function main() {
     frameAll({ zoomIn: true, duration: 0 });
     loader.classList.add("done");
     // Depuración desde la consola
-    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand, downloadPng, shareLink };
+    window.grafo = { graph, view, renderer, modes, get mode() { return mode; }, setMode, setView, setColorBy, selectNode, expand, collapse, toggleExpand, downloadPng, shareLink, state, showPath, clearPath, setSizeBy, setSorted, setMinPct, setFlowsOnly };
 
     const initial = readHash();
-    if (initial.nodo) selectNode(initial.nodo, { updateHash: false });
+    if (initial.flujos) setFlowsOnly(true, { updateHash: false, camera: false });
+    if (initial.ruta) showPath(initial.ruta[0], initial.ruta[1], { updateHash: false });
+    else if (initial.nodo) selectNode(initial.nodo, { updateHash: false });
+    else if (initial.flujos) mode.whenSettled(() => frameAll({ zoomIn: true }), 1200);
     if (initial.vista === TABLE) setView(TABLE);
     document.body.dataset.view = currentView() === TABLE ? TABLE : "grafo";
   } catch (err) {

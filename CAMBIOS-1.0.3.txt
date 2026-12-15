@@ -1,0 +1,101 @@
+GRAFO DEL GOBIERNO DE MÉXICO 2025
+Versión 1.0.3 - Resumen de cambios
+==================================================================
+
+NUEVO
+
+1. Flujos de dinero
+   - Las relaciones con monto (transferencias a estados, financiamiento
+     y administración de ramos) llevan puntos en movimiento que siguen
+     el sentido del dinero. Con "reducir movimiento" activado en el
+     sistema, los puntos quedan quietos.
+   - Recuadro al pasar el cursor por una relación: tipo, origen →
+     destino y, si lleva dinero, el monto, lo aprobado y el porcentaje
+     ejercido. En las de fundamento legal, el artículo.
+   - Botón "Flujos de dinero" en la barra lateral: deja solo esas
+     relaciones y los 46 nodos que unen (7 ramos, 7 unidades y los 32
+     estados). Se muestra en Vínculos; al elegir Radial se sale de esta
+     vista. Se guarda en el enlace (&flujos=1).
+
+2. Ruta entre dos nodos
+   - En el panel de un nodo, "Ruta hacia…" pide un destino: clic en el
+     mapa o con el buscador. Un aviso arriba del grafo indica que se
+     está eligiendo y permite cancelar.
+   - Muestra la ruta más corta: solo sus nodos, con nombre, y sus
+     relaciones resaltadas. El resto queda atenuado.
+   - El panel lista los pasos: "pertenece a", "contiene a",
+     "transfiere recursos a $…", "tiene como fundamento", etc.
+   - Usa las relaciones visibles según los filtros. El fundamento legal
+     cuenta doble, para preferir la jerarquía y el dinero.
+   - Se puede invertir, quitar (X, Esc o clic fuera) y compartir
+     (&ruta=ramo:12,entidad:20). La imagen PNG la menciona.
+
+3. Umbral: ocultar los más pequeños
+   - Control deslizante en "Tamaño del nodo", en pasos de 5% hasta 95%.
+   - Oculta esa parte de ramos, unidades y estados con menor valor de
+     la medida activa. Indica el valor de corte y cuántos quedan.
+   - Se conservan los ancestros de lo que pasa el umbral, para poder
+     llegar a ello desplegando. Lo que se busca o se abre por enlace se
+     muestra aunque no lo pase.
+   - Se guarda en el enlace (&min=50).
+
+4. Más medidas para el tamaño del nodo
+   - Además de aprobado, modificado y ejercido: ampliación o reducción
+     (por su magnitud), plazas y gasto ejercido por plaza.
+   - Las plazas vienen del analítico de plazas (casi todas del Poder
+     Ejecutivo). Ramos y poderes suman las de sus unidades.
+   - El recuadro de cada nodo muestra el valor de la medida elegida.
+   - El panel de detalle agrega el gasto ejercido por plaza en todo nodo
+     con plazas. En ramos y poderes también muestra la suma de plazas
+     de sus unidades.
+   - Se guarda en el enlace (&tam=plazas).
+
+5. Ordenar por tamaño
+   - Botón en "Tamaño del nodo": acomoda los nodos del Radial de menor a
+     mayor, en el sentido de las manecillas del reloj, según la medida
+     activa. Otro clic regresa al orden por clave y nombre.
+   - Se ordenan entre sí los poderes, los ramos de cada poder, las
+     unidades de cada dependencia y los estados. La jerarquía y los
+     sectores se conservan. Las leyes quedan por nombre.
+   - Desde Vínculos, la tabla o "Flujos de dinero" cambia a Radial.
+   - Se guarda en el enlace (&orden=1). La imagen PNG lo menciona.
+
+6. Cursor con tolerancia
+   - Ya no hay que atinarle al nodo: cuenta el más cercano a 12 px del
+     cursor (20 px con el dedo), con cualquier zoom. Aplica al recuadro,
+     al clic y al elegir el destino de una ruta.
+   - El nodo tomado crece hasta 7 px de radio mientras el cursor está
+     cerca, para ver cuál es.
+   - Los nodos tienen prioridad sobre las relaciones que pasan junto a
+     ellos. Para arrastrar un nodo sí hay que tomarlo del círculo o de
+     su anillo; cerca de él se mueve el mapa.
+
+AJUSTES
+
+   - Pasar el cursor ya no atenúa el resto del grafo, que parpadeaba al
+     recorrer varios nodos. Solo resalta el nodo y sus relaciones
+     directas. La atenuación ocurre al hacer clic, y se queda fija (igual
+     que una ruta trazada) aunque se mueva el cursor.
+   - Las relaciones de jerarquía del nodo bajo el cursor se ven más
+     gruesas y oscuras: su gris casi no se distinguía del resto. En los
+     poderes cambian poco, porque son decenas de líneas a la vez.
+   - El recuadro ya no queda tapado por el panel de detalle: se abre
+     hacia el lado libre.
+   - El contador "Mostrando N de 1,620 nodos" ahora solo cuenta lo
+     visible. Antes incluía los nodos ocultos por los filtros.
+   - La ayuda "Cómo usar" de la barra lateral explica el recuadro de
+     las relaciones y la opción "Ruta hacia…".
+   - El acomodo radial reserva espacio para el tamaño máximo entre
+     todas las medidas, así que no se reacomoda al cambiarla. Los
+     anillos quedan un poco más grandes.
+   - El encuadre de una ruta deja un margen fijo en pantalla aunque la
+     cámara esté muy alejada.
+
+ARCHIVOS
+
+   Nuevos:      assets/js/measures.js, assets/js/path.js,
+                assets/js/flows.js, assets/js/hit.js,
+                CAMBIOS-1.0.3.txt
+   Modificados: index.html, assets/css/styles.css, assets/js/main.js,
+                assets/js/format.js, assets/js/radial-layout.js,
+                assets/js/mode-radial.js

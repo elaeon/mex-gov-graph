@@ -94,9 +94,11 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
 
   /**
    * Posiciones para lo que está visible. `isShown(id)` dice si un nodo se dibuja.
+   * `compare(a, b)` (opcional) ordena a los hermanos, a los poderes y a los satélites de un mismo
+   * grupo (`groupOf`); los ángulos crecen en sentido contrario a las manecillas del reloj.
    * Devuelve { pos: Map(id -> {angle, r, depth, x, y}), sectors: [{id, a0, a1}] }.
    */
-  function arrange(isShown) {
+  function arrange(isShown, { compare = null, groupOf = () => "" } = {}) {
     // Árbol visible: cada nodo cuelga de su ancestro visible más cercano (o de su raíz)
     const vkids = new Map();
     const rootOf = (id) => {
@@ -110,6 +112,7 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
       if (!vkids.has(p)) vkids.set(p, []);
       vkids.get(p).push(id);
     }
+    if (compare) for (const ch of vkids.values()) ch.sort(compare);
     const vk = (id) => vkids.get(id) || [];
     const grouped = (a, b) => vk(a).length > 0 || vk(b).length > 0;
 
@@ -129,6 +132,7 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
 
     // Primer nivel bajo las raíces (los ramos): reparto por "llenado de agua"
     const active = roots.filter((r) => vk(r).length || isShown(r));
+    if (compare) active.sort(compare);
     const units = [];
     let fixed = seamA + active.length * rootPadA;
     for (const r of active) {
@@ -213,9 +217,25 @@ export function createRadialLayout({ roots, childrenOf, satellites, neighborsOf,
           sy += Math.sin(q.angle);
         }
         const want = sx || sy ? Math.atan2(sy, sx) : Math.PI / 2;
-        return { id, want: (want + TAU) % TAU, gap: Math.max(P.spacing + 4, 2 * sizeOf(id) + P.gap) / satR };
+        // Ordenados, el ángulo se cuenta desde arriba, donde empieza y termina el recorrido
+        const from = compare ? Math.PI / 2 : 0;
+        return { id, want: ((want - from + TAU) % TAU) + from, gap: Math.max(P.spacing + 4, 2 * sizeOf(id) + P.gap) / satR };
       });
     sat.sort((p, q) => p.want - q.want);
+    if (compare) {
+      // Cada grupo (estados, leyes) conserva sus lugares y se reparte en ellos por orden
+      const groups = new Map();
+      sat.forEach((s, i) => {
+        const g = groupOf(s.id);
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(i);
+      });
+      for (const slots of groups.values()) {
+        const wants = slots.map((i) => sat[i].want);
+        const members = slots.map((i) => sat[i]).sort((p, q) => compare(p.id, q.id));
+        slots.forEach((i, k) => (sat[i] = { ...members[k], want: wants[k] }));
+      }
+    }
     // Separar sin cambiar el orden y luego recentrar el bloque desplazado
     const at = sat.map((s) => s.want);
     for (let i = 1; i < sat.length; i++) at[i] = Math.max(at[i], at[i - 1] + (sat[i].gap + sat[i - 1].gap) / 2);

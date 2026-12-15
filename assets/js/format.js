@@ -95,6 +95,17 @@ export const EDGE_TYPES = {
   fundamento: { label: "Fundamento legal", out: "Es fundamento de", in: "Fundamento legal" },
 };
 
+/** Cómo se lee cada relación como paso de una ruta ("Salud → pertenece a → Poder Ejecutivo"). */
+export const EDGE_STEP = {
+  contiene: { out: "contiene a", in: "pertenece a" },
+  adscribe: { out: "tiene adscrita a", in: "está adscrita a" },
+  coordina: { out: "coordina a", in: "es coordinada por" },
+  administra: { out: "administra", in: "es administrado por" },
+  financia: { out: "financia a", in: "recibe financiamiento de" },
+  transfiere_a: { out: "transfiere recursos a", in: "recibe recursos de" },
+  fundamento: { out: "es fundamento legal de", in: "tiene como fundamento" },
+};
+
 export const BUDGET_FIELDS = [
   ["aprobado", "Aprobado"],
   ["modificado", "Modificado"],
